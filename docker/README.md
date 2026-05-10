@@ -56,7 +56,7 @@ Choose based on available VRAM (RTX 4070 = 16 GB):
 .\scripts\download-model.ps1
 ```
 
-Downloads `Qwen3.5-9B-Q4_K_M.gguf` from `unsloth/Qwen3.5-9B-GGUF` via `huggingface-cli`.
+Downloads `Qwen3.5-9B-Q4_K_M.gguf` from `unsloth/Qwen3.5-9B-GGUF` via the `hf` CLI (huggingface-hub).
 The file lands in `models/` which is gitignored.
 
 ## API Endpoints
