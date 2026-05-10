@@ -39,3 +39,13 @@
 - `scripts/download-model.ps1`: Windows PowerShell 5.1 で `Join-Path` の 3 引数呼び出しが `PositionalParameterNotFound` になる不具合を修正(2 段ネストへ変更)。併せて `huggingface_hub` v1.x で削除された `huggingface-cli` を新名 `hf` に置き換え。
 - `docker/README.md`, `PLAN.md`: 上記に合わせ `huggingface-cli` 表記を `hf` CLI に整合(歴史記録 `report/llm-wiki-summary.md` は変更せず)。
 - 検証: PS 5.1 Desktop で `Join-Path` 解決が `...\models` を返すこと、`Get-Command hf` が PATH 解決することを確認。実ダウンロードは未実走(約 5.5 GB のため任意手動)。
+
+## [2026-05-10] fix | docker compose .env interpolation
+
+- 症状: `docker compose -f docker/compose.yaml up` がリポルートからでも `LLAMA_MODEL_FILE is missing a value` で失敗。
+- 原因: Compose v2 は `-f` の compose ファイル所在ディレクトリを project directory と解釈し、`.env` をそこから探す。リポルートの `.env` は無視される。
+- 対策:
+  - `docker/README.md`: Quick Start と Troubleshooting に `--project-directory .` を明示。
+  - `docker/compose.yaml`: `${LLAMA_MODEL_FILE:?...}` のエラーメッセージに具体例とローカルファイル名であることを明記。
+  - `.env.example`: コメントで「ローカルファイル名であって repo ID ではない」を明示。
+- 検証: `docker compose --project-directory . -f docker/compose.yaml config` が `command: -m /models/Qwen3.5-9B-Q4_K_M.gguf` を出力することを確認。

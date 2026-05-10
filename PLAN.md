@@ -134,14 +134,14 @@ Phase 1 ──┬── Phase 2 ──────────────┐
 
 **検証方法**
 
-- `docker compose -f docker/compose.yaml up -d` 後、`curl http://localhost:8080/health` が 200。
+- `docker compose --project-directory . -f docker/compose.yaml up -d` 後、`curl http://localhost:8080/health` が 200。
 - `curl -s http://localhost:8080/v1/models` でモデル列挙。
 - `curl -X POST .../v1/chat/completions` で `{"messages":[{"role":"user","content":"ping"}]}` が応答。
 - `nvidia-smi` で VRAM 利用が 8GB 程度以下(Q4_K_M)。
 
 **完了条件**
 
-- [ ] `docker compose up -d` で healthy
+- [ ] `docker compose --project-directory . -f docker/compose.yaml up -d` で healthy
 - [ ] `/v1/chat/completions` が 200
 - [ ] GPU 利用が `nvidia-smi` で確認可能
 - [ ] `models/` がコミット対象外
