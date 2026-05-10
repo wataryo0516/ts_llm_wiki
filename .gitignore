@@ -1,6 +1,30 @@
+# Dependencies
 node_modules/
 dist/
+.cache/
+
+# LLM models (never commit)
 models/
+
+# Environment
 .env
 .env.local
+.env.*.local
+
+# Worktrees
 worktrees/
+
+# OS
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Obsidian — exclude all personal state, whitelist shared config
+wiki/.obsidian/
+!wiki/.obsidian/app.json
+!wiki/.obsidian/appearance.json
+wiki/.trash/
+
+# Build artifacts
+coverage/
+*.tsbuildinfo
