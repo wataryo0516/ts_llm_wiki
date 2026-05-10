@@ -1,0 +1,27 @@
+services:
+  llama-server:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    volumes:
+      - ../models:/models
+    ports:
+      - "${LLAMA_PORT:-8080}:8080"
+    command: >
+      -m /models/${LLAMA_MODEL_FILE:?LLAMA_MODEL_FILE must be set in .env}
+      --host 0.0.0.0
+      --port 8080
+      --n-gpu-layers ${LLAMA_NGL:-99}
+      --ctx-size ${LLAMA_CTX_SIZE:-8192}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/health || exit 1"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
+      start_period: 60s
+    restart: unless-stopped
