@@ -120,7 +120,7 @@ Phase 1 ──┬── Phase 2 ──────────────┐
 - `docker/README.md`(起動・停止・GPU 確認・量子化選定)
 - `.env.example`(`LLAMA_MODEL_FILE`, `LLAMA_PORT`, `LLAMA_CTX_SIZE`, `LLAMA_NGL`)
 - `scripts/check-gpu.ps1`(NVIDIA Container Toolkit 経由で `nvidia-smi` を叩く確認用)
-- `scripts/download-model.ps1`(`huggingface-cli` ラッパ。実行は手動)
+- `scripts/download-model.ps1`(`hf` ラッパ。実行は手動)
 - `IMPLEMENT_TRACE.md`(追記)
 
 **主要タスク**

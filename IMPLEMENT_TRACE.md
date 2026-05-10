@@ -15,7 +15,7 @@
 - `docker/README.md`: 量子化選定表・セットアップ手順・トラブルシューティング。
 - `.env.example`: `LLAMA_MODEL_FILE`, `LLAMA_PORT`, `LLAMA_CTX_SIZE`, `LLAMA_NGL` を定義。
 - `scripts/check-gpu.ps1`: Docker 内で nvidia-smi を叩いて GPU パススルー確認。
-- `scripts/download-model.ps1`: `huggingface-cli` 経由で GGUF モデルを `models/` に取得。
+- `scripts/download-model.ps1`: `huggingface-cli` 経由で GGUF モデルを `models/` に取得。(2026-05-10 fix で `hf` CLI に置換)
 
 ## [2026-05-10] phase-1 | Project base initialization
 
@@ -33,3 +33,9 @@
 - `test/wiki/io.test.ts`: 読み書き・再帰列挙・除外フィルタを検証。
 - `test/wiki/io.boundary.test.ts`: `raw/` 書込み・パストラバーサル・プロジェクト外書込みを全拒否。
 - 依存追加: `gray-matter`, `zod`。
+
+## [2026-05-10] fix | download-model.ps1 PS5.1/hf-cli
+
+- `scripts/download-model.ps1`: Windows PowerShell 5.1 で `Join-Path` の 3 引数呼び出しが `PositionalParameterNotFound` になる不具合を修正(2 段ネストへ変更)。併せて `huggingface_hub` v1.x で削除された `huggingface-cli` を新名 `hf` に置き換え。
+- `docker/README.md`, `PLAN.md`: 上記に合わせ `huggingface-cli` 表記を `hf` CLI に整合(歴史記録 `report/llm-wiki-summary.md` は変更せず)。
+- 検証: PS 5.1 Desktop で `Join-Path` 解決が `...\models` を返すこと、`Get-Command hf` が PATH 解決することを確認。実ダウンロードは未実走(約 5.5 GB のため任意手動)。
