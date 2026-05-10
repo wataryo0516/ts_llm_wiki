@@ -24,3 +24,12 @@
 - `README.md` にセットアップ手順・worktree 運用・Obsidian 設定を記載。
 - `wiki/`, `raw/`, `models/`, `schema/`, `docker/` のディレクトリ予約(`.gitkeep`)。
 - `src/index.ts`(プレースホルダ) + `test/smoke.test.ts`(疎通テスト) 作成。
+
+## [2026-05-10] phase-4 | Wiki I/O and write boundary
+
+- `src/wiki/paths.ts`: プロジェクトルート解決、`WikiRoots` 型、`isInsideDir()` 境界判定。
+- `src/wiki/frontmatter.ts`: `gray-matter` ラッパ、`zod` で frontmatter スキーマ検証、キーソート・LF 末尾の安定シリアライズ。
+- `src/wiki/io.ts`: `readPage`, `writePage`, `listPages`, `pathSafeJoin`。`raw/` 不変・`wiki/` 書込みを型と実行時で強制。
+- `test/wiki/io.test.ts`: 読み書き・再帰列挙・除外フィルタを検証。
+- `test/wiki/io.boundary.test.ts`: `raw/` 書込み・パストラバーサル・プロジェクト外書込みを全拒否。
+- 依存追加: `gray-matter`, `zod`。
