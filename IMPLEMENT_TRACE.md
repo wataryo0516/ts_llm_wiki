@@ -9,6 +9,14 @@
 - 成果物: [report/llm-wiki-summary.md](report/llm-wiki-summary.md)
 - 次アクション: `docker/compose.yaml` 作成 → モデル取得 → `src/llm/client.ts` 疎通テスト。
 
+## [2026-05-10] phase-2 | LLM server Docker setup
+
+- `docker/compose.yaml`: NVIDIA GPU pass-through, `LLAMA_*` 環境変数、healthcheck 付き。
+- `docker/README.md`: 量子化選定表・セットアップ手順・トラブルシューティング。
+- `.env.example`: `LLAMA_MODEL_FILE`, `LLAMA_PORT`, `LLAMA_CTX_SIZE`, `LLAMA_NGL` を定義。
+- `scripts/check-gpu.ps1`: Docker 内で nvidia-smi を叩いて GPU パススルー確認。
+- `scripts/download-model.ps1`: `huggingface-cli` 経由で GGUF モデルを `models/` に取得。
+
 ## [2026-05-10] phase-1 | Project base initialization
 
 - `package.json`, `tsconfig.json`, `vitest.config.ts`, `eslint.config.js`, `.prettierrc`, `.editorconfig` 作成。
