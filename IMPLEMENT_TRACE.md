@@ -8,3 +8,11 @@
 - 本プロジェクト環境(Win11 + RTX4070 / TS / llama.cpp Docker / `unsloth/Qwen3.5-9B-GGUF`)に落とし込んだ報告書を作成。
 - 成果物: [report/llm-wiki-summary.md](report/llm-wiki-summary.md)
 - 次アクション: `docker/compose.yaml` 作成 → モデル取得 → `src/llm/client.ts` 疎通テスト。
+
+## [2026-05-10] phase-1 | Project base initialization
+
+- `package.json`, `tsconfig.json`, `vitest.config.ts`, `eslint.config.js`, `.prettierrc`, `.editorconfig` 作成。
+- `.gitattributes` で LF 統一、`.gitignore` を完全版(Obsidian 除外含む)に更新。
+- `README.md` にセットアップ手順・worktree 運用・Obsidian 設定を記載。
+- `wiki/`, `raw/`, `models/`, `schema/`, `docker/` のディレクトリ予約(`.gitkeep`)。
+- `src/index.ts`(プレースホルダ) + `test/smoke.test.ts`(疎通テスト) 作成。

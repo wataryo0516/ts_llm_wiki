@@ -8,7 +8,7 @@ status: draft
 
 # Karpathy『LLM Wiki』要約と本プロジェクトでのローカル実装方針
 
-> *Obsidian is the IDE; the LLM is the programmer; the wiki is the codebase.* — Andrej Karpathy
+> _Obsidian is the IDE; the LLM is the programmer; the wiki is the codebase._ — Andrej Karpathy
 
 本書は Andrej Karpathy が公開した [LLM Wiki gist](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) を読み解き、**本プロジェクト `ts_llm_wiki` のローカル環境(Win11 + RTX4070 16GB / Node.js + TypeScript / llama.cpp + Qwen3.5-9B-GGUF を Docker で稼働)で実装に着手するための報告書**である。
 
@@ -28,6 +28,7 @@ status: draft
 ## 2. 中核アイデア — RAG との決定的な違い
 
 ### 2.1 RAG の限界
+
 NotebookLM・ChatGPT のファイルアップロード・大半の RAG 実装は次の流れである。
 
 1. ファイルをアップロード → ベクトル化して索引。
@@ -36,6 +37,7 @@ NotebookLM・ChatGPT のファイルアップロード・大半の RAG 実装は
 この方式では **知識が累積しない**。5 つの文書を統合する必要がある質問が来るたび、LLM はゼロから断片を集め直す。
 
 ### 2.2 LLM Wiki の発想
+
 LLM Wiki では、ソースを取り込んだ瞬間に LLM が以下を行う:
 
 - 要点を抽出して **wiki の関連ページに統合**(エンティティ・概念・テーマごとのページを更新)。
@@ -47,6 +49,7 @@ LLM Wiki では、ソースを取り込んだ瞬間に LLM が以下を行う:
 > **キーポイント**: クロスリファレンスは取り込み時点で済んでいる。矛盾は既にフラグが立っている。シンセシスは読んだ全資料を反映している。1 ソース追加・1 質問のたびに wiki は豊かになる。
 
 ### 2.3 役割分担
+
 - **人**: ソーシング・探索・問いの設計。
 - **LLM**: 要約・整合・相互参照・ファイル更新・bookkeeping のすべて。
 
@@ -56,23 +59,23 @@ LLM Wiki では、ソースを取り込んだ瞬間に LLM が以下を行う:
 
 ## 3. 適用領域(ギストの例)
 
-| ドメイン | 想定例 |
-| --- | --- |
-| 個人 | 健康・心理・自己改善のジャーナル統合 |
-| 研究 | 数週間〜数ヶ月の集中調査、進化するテーゼ |
-| 読書 | 章ごとに登場人物・テーマ・伏線ページを成長させる(Tolkien Gateway 風) |
-| ビジネス | Slack ログ・議事録・顧客通話を社内 wiki に反映 |
-| その他 | 競合分析・デューデリ・旅行計画・講義ノート・趣味 |
+| ドメイン | 想定例                                                               |
+| -------- | -------------------------------------------------------------------- |
+| 個人     | 健康・心理・自己改善のジャーナル統合                                 |
+| 研究     | 数週間〜数ヶ月の集中調査、進化するテーゼ                             |
+| 読書     | 章ごとに登場人物・テーマ・伏線ページを成長させる(Tolkien Gateway 風) |
+| ビジネス | Slack ログ・議事録・顧客通話を社内 wiki に反映                       |
+| その他   | 競合分析・デューデリ・旅行計画・講義ノート・趣味                     |
 
 ---
 
 ## 4. 3 層アーキテクチャ
 
-| 層 | 役割 | 書き込み権限 |
-| --- | --- | --- |
-| **Raw sources** | 原典(記事・論文・画像・データ)。**不変**で唯一の真実 | LLM は読むのみ |
-| **The wiki** | LLM が生成・更新する Markdown 群(要約・エンティティ・概念・比較・統合) | LLM が全権 |
-| **The schema** | 構造規約と運用フロー(`CLAUDE.md` / `AGENTS.md` 相当) | 人と LLM が共進化 |
+| 層              | 役割                                                                   | 書き込み権限      |
+| --------------- | ---------------------------------------------------------------------- | ----------------- |
+| **Raw sources** | 原典(記事・論文・画像・データ)。**不変**で唯一の真実                   | LLM は読むのみ    |
+| **The wiki**    | LLM が生成・更新する Markdown 群(要約・エンティティ・概念・比較・統合) | LLM が全権        |
+| **The schema**  | 構造規約と運用フロー(`CLAUDE.md` / `AGENTS.md` 相当)                   | 人と LLM が共進化 |
 
 スキーマこそが「LLM を一般チャットボットから規律ある wiki メンテナへ変える設定」である。
 
@@ -81,6 +84,7 @@ LLM Wiki では、ソースを取り込んだ瞬間に LLM が以下を行う:
 ## 5. 3 つの基本オペレーション
 
 ### 5.1 Ingest(取り込み)
+
 - raw に新しいソースを置き、LLM に処理を指示。
 - 例フロー:
   1. LLM が読む。
@@ -92,11 +96,13 @@ LLM Wiki では、ソースを取り込んだ瞬間に LLM が以下を行う:
 - 取り込み単位は **1 件ずつ + 監督** が推奨だが、まとめて低監督で流すことも可能。
 
 ### 5.2 Query(問い合わせ)
+
 - index → 関連ページ参照 → 引用付き回答。
 - 出力は Markdown ページ・比較表・スライド(Marp)・チャート(matplotlib)・キャンバスなど多形式。
 - **重要**: 良い回答は wiki に逆書き戻し(file back)して累積させる。チャット履歴に消えさせない。
 
 ### 5.3 Lint(健全性検査)
+
 - 矛盾・古い主張・孤立ページ(参照ゼロ)・概念があるのにページが無い・参照不足・データギャップを検出。
 - LLM は新しい問いや探すべきソースを提案できる。
 - 規模が大きくなるほど **定期実行** が要になる。
@@ -106,6 +112,7 @@ LLM Wiki では、ソースを取り込んだ瞬間に LLM が以下を行う:
 ## 6. ナビゲーション補助ファイル
 
 ### 6.1 `index.md`(コンテンツ志向)
+
 - カテゴリ別カタログ(Entities / Concepts / Sources …)。
 - 各ページにリンク + 1 行要約 + 任意のメタ(日付・参照ソース数)。
 - Ingest のたびに LLM が更新。
@@ -113,6 +120,7 @@ LLM Wiki では、ソースを取り込んだ瞬間に LLM が以下を行う:
 - 数百ページ規模では埋め込みベース RAG 不要で十分機能する。
 
 ### 6.2 `log.md`(時系列)
+
 - 追記専用。
 - 規約フォーマット例: `## [2026-04-02] ingest | <Article Title>`。
 - `grep "^## \[" log.md | tail -5` のような unix ツールで簡単にパース可能。
@@ -122,6 +130,7 @@ LLM Wiki では、ソースを取り込んだ瞬間に LLM が以下を行う:
 ## 7. 推奨ツールと CLI
 
 ### 7.1 Obsidian エコシステム
+
 - **Web Clipper**: Web 記事を Markdown に変換して raw に直行。
 - **添付ローカル化**: Settings → Files and links で Attachment folder path を `raw/assets/` に固定し、Hotkeys で「Download attachments for current file」をバインド(例 `Ctrl+Shift+D`)。LLM が画像を直接参照できる。
 - **Graph view**: wiki の形を把握する最良の方法(ハブ・孤立ページの可視化)。
@@ -129,11 +138,13 @@ LLM Wiki では、ソースを取り込んだ瞬間に LLM が以下を行う:
 - **Dataview**: YAML frontmatter に対するクエリで動的テーブル生成。
 
 ### 7.2 検索エンジン: qmd
+
 - [tobi/qmd](https://github.com/tobi/qmd): BM25 + ベクトル + LLM re-rank を **完全ローカル**(node-llama-cpp + GGUF)で実行。
 - CLI と MCP サーバの両モードを持つ。MCP として Claude Code / Codex / OpenCode に接続可能。
 - 小規模では `index.md` 直読みで十分。**ページ数が膨らんだ段階で導入**。
 
 ### 7.3 git
+
 - wiki 全体は git リポジトリ。**版管理・ブランチ・協調が無料**。
 - LLM の編集差分は通常コミットとして扱える。
 
@@ -148,6 +159,7 @@ LLM Wiki では、ソースを取り込んだ瞬間に LLM が以下を行う:
 - 結果、人間はソーシング・問いの設計・思索という **本質作業に集中**できる。
 
 ### 系譜
+
 Vannevar Bush の **Memex (1945)** に近い。「個人がキュレートする・連想で繋がる・連結そのものが価値を持つ」という思想を、当時不可能だった「維持者」を LLM に肩代わりさせて実現する形と言える。
 
 ---
@@ -188,6 +200,7 @@ ts_llm_wiki/
 ### 9.2 LLM サーバ(llama.cpp + Qwen3.5-9B-GGUF を Docker 起動)
 
 #### 9.2.1 イメージとコマンド(想定)
+
 - イメージ: `ghcr.io/ggml-org/llama.cpp:server-cuda`(CUDA 対応の `llama-server` 同梱)。
 - 公式コマンド形:
   ```bash
@@ -203,15 +216,17 @@ ts_llm_wiki/
 - 参考: [llama.cpp Docker docs](https://github.com/ggml-org/llama.cpp/blob/master/docs/docker.md), [Qwen llama.cpp ガイド](https://qwen.readthedocs.io/en/latest/run_locally/llama.cpp.html)。
 
 #### 9.2.2 量子化の選び方(VRAM 16GB 想定)
-| 量子化 | 重み概算 | 推奨用途 |
-| --- | --- | --- |
-| Q4_K_M | 約 6–7 GB | 余裕を持って ctx を伸ばしたい場合のデフォルト |
-| Q5_K_M | 約 8–9 GB | 品質寄り |
-| Q6_K   | 約 9–10 GB | 品質重視・ctx 控えめ |
+
+| 量子化 | 重み概算   | 推奨用途                                      |
+| ------ | ---------- | --------------------------------------------- |
+| Q4_K_M | 約 6–7 GB  | 余裕を持って ctx を伸ばしたい場合のデフォルト |
+| Q5_K_M | 約 8–9 GB  | 品質寄り                                      |
+| Q6_K   | 約 9–10 GB | 品質重視・ctx 控えめ                          |
 
 KV キャッシュはコンテキスト長と層数に比例して増える。`--ctx-size 16384` を狙うなら Q4_K_M を選び、長文 ingest 時に余裕を持たせるのが安全。
 
 #### 9.2.3 サンプリングパラメータ(プロジェクト規約準拠)
+
 - `temperature=1.0`
 - `top_p=0.95`
 - `top_k=20`
@@ -223,30 +238,33 @@ llama.cpp `/v1/chat/completions` および `/completion` 双方で送出可能�
 
 ### 9.3 TypeScript 実装ユニット(初期)
 
-| モジュール | 役割 | 主要 I/F |
-| --- | --- | --- |
-| `src/llm/client.ts` | llama-server への薄いラッパ。`openai` SDK を `baseURL=http://localhost:8080/v1` で利用 | `chat(messages, opts)` |
-| `src/wiki/io.ts` | YAML frontmatter + 本文の Markdown 読み書き | `readPage` / `writePage` |
-| `src/wiki/index.ts` | `index.md` のカテゴリ別再生成・リンク補正 | `rebuildIndex` |
-| `src/wiki/log.ts` | `log.md` 追記(`## [YYYY-MM-DD] op | title`) | `appendLog` |
-| `src/ops/ingest.ts` | 取り込みフロー(要約 → 関連ページ更新 → index/log 更新) | `ingest(rawPath)` |
-| `src/ops/query.ts` | クエリフロー(必要なら回答を wiki にファイルバック) | `query(question)` |
-| `src/ops/lint.ts` | 健全性検査(矛盾・孤立・欠落概念) | `lint()` |
-| `src/cli.ts` | `wiki ingest|query|lint` のサブコマンド | — |
+| モジュール          | 役割                                                                                   | 主要 I/F                 |
+| ------------------- | -------------------------------------------------------------------------------------- | ------------------------ | -------------------- | --- |
+| `src/llm/client.ts` | llama-server への薄いラッパ。`openai` SDK を `baseURL=http://localhost:8080/v1` で利用 | `chat(messages, opts)`   |
+| `src/wiki/io.ts`    | YAML frontmatter + 本文の Markdown 読み書き                                            | `readPage` / `writePage` |
+| `src/wiki/index.ts` | `index.md` のカテゴリ別再生成・リンク補正                                              | `rebuildIndex`           |
+| `src/wiki/log.ts`   | `log.md` 追記(`## [YYYY-MM-DD] op                                                      | title`)                  | `appendLog`          |
+| `src/ops/ingest.ts` | 取り込みフロー(要約 → 関連ページ更新 → index/log 更新)                                 | `ingest(rawPath)`        |
+| `src/ops/query.ts`  | クエリフロー(必要なら回答を wiki にファイルバック)                                     | `query(question)`        |
+| `src/ops/lint.ts`   | 健全性検査(矛盾・孤立・欠落概念)                                                       | `lint()`                 |
+| `src/cli.ts`        | `wiki ingest                                                                           | query                    | lint` のサブコマンド | —   |
 
 依存候補: `openai`, `gray-matter`(frontmatter), `commander` or `yargs`(CLI), `zod`(I/O 検証), `vitest`(テスト)。
 
 ### 9.4 検索の段階導入
+
 - **〜数十ソース**: `index.md` を LLM に直に読ませれば足りる。専用検索基盤は不要。
 - **規模が増えた段階**: [qmd](https://github.com/tobi/qmd) を導入して BM25 + ベクトル + LLM re-rank を併用。CLI から呼ぶか、MCP サーバとして起動して Claude Code から直接ツールとして使う。
 
 ### 9.5 Obsidian 連携
+
 - `wiki/` を Obsidian Vault として開く(`raw/` ではなく `wiki/`)。グラフビューでハブ・孤立を観察。
 - Web Clipper の保存先 = `raw/`、添付フォルダ = `raw/assets/`。
 - Marp / Dataview は推奨レベル(無くても可)。
 - `wiki/` 直下に Obsidian の `.obsidian/` 設定が出るが、コミット対象に入れるか別管理にするかは運用判断。
 
 ### 9.6 ワークフロー(プロジェクト規約整合)
+
 - phase 実装は **git worktree** で分離。完成後に承認を得て main へマージ。
 - 変更前: `impact-mapper` で影響範囲を整理。
 - 実装: `bounded-implementer` に変更を限定して指示。
@@ -257,18 +275,18 @@ llama.cpp `/v1/chat/completions` および `/completion` 双方で送出可能�
 
 ## 10. リスクと留意点(ローカル実装視点)
 
-| 項目 | 内容 |
-| --- | --- |
-| GPU パススルー | Docker Desktop + WSL2 環境で `--gpus all` が通るか事前検証(NVIDIA Container Toolkit 必須)。CUDA 12.9 ドライバとイメージの整合確認。 |
-| VRAM 設計 | Q4_K_M ≒ 6–7GB、KV-cache を ctx 16K 程度で +数 GB。長文 ingest と並行ジョブを避ける、または ctx を 8K に絞る。 |
-| マルチモーダル | `Qwen3.5-9B` はテキスト専用。画像理解が要るなら別モデル。当面は Hotkey で画像をローカル DL するに留める。 |
-| 権限境界 | `raw/` は **read-only**、`wiki/` は LLM が write。`src/wiki/io.ts` で書込先を厳格に制限。誤って raw を書き換えないようテストでガード。 |
-| 整合性 | Lint を `npm run lint:wiki` などで CI / pre-commit に組込み、ドリフトを継続検出。 |
-| 再現性 | wiki は git 管理。LLM の編集を 1 コミット = 1 ingest/lint と紐づけると追跡が容易。 |
-| プロンプトドリフト | スキーマ層の prompt は `schema/` に置きバージョン管理。モデル変更時の影響を限定化。 |
-| データ機密 | 完全ローカル運用のため外部 API 不使用。Web Clipper 元 URL は raw に残る。秘匿情報を `wiki/` に転記する場合は手動レビュー。 |
-| ライセンス | `unsloth/Qwen3.5-9B-GGUF` のライセンス条件と Obsidian の利用条件(個人利用範囲)を再確認。 |
-| 観測性 | llama-server のログとレイテンシを Prometheus / 単純 jsonl で記録。トークン量 / VRAM 使用率 / 失敗率を初期から可視化。 |
+| 項目               | 内容                                                                                                                                   |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| GPU パススルー     | Docker Desktop + WSL2 環境で `--gpus all` が通るか事前検証(NVIDIA Container Toolkit 必須)。CUDA 12.9 ドライバとイメージの整合確認。    |
+| VRAM 設計          | Q4_K_M ≒ 6–7GB、KV-cache を ctx 16K 程度で +数 GB。長文 ingest と並行ジョブを避ける、または ctx を 8K に絞る。                         |
+| マルチモーダル     | `Qwen3.5-9B` はテキスト専用。画像理解が要るなら別モデル。当面は Hotkey で画像をローカル DL するに留める。                              |
+| 権限境界           | `raw/` は **read-only**、`wiki/` は LLM が write。`src/wiki/io.ts` で書込先を厳格に制限。誤って raw を書き換えないようテストでガード。 |
+| 整合性             | Lint を `npm run lint:wiki` などで CI / pre-commit に組込み、ドリフトを継続検出。                                                      |
+| 再現性             | wiki は git 管理。LLM の編集を 1 コミット = 1 ingest/lint と紐づけると追跡が容易。                                                     |
+| プロンプトドリフト | スキーマ層の prompt は `schema/` に置きバージョン管理。モデル変更時の影響を限定化。                                                    |
+| データ機密         | 完全ローカル運用のため外部 API 不使用。Web Clipper 元 URL は raw に残る。秘匿情報を `wiki/` に転記する場合は手動レビュー。             |
+| ライセンス         | `unsloth/Qwen3.5-9B-GGUF` のライセンス条件と Obsidian の利用条件(個人利用範囲)を再確認。                                               |
+| 観測性             | llama-server のログとレイテンシを Prometheus / 単純 jsonl で記録。トークン量 / VRAM 使用率 / 失敗率を初期から可視化。                  |
 
 ---
 
