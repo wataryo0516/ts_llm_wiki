@@ -21,8 +21,8 @@ Copy-Item .env.example .env
 # 3. Verify GPU pass-through
 .\scripts\check-gpu.ps1
 
-# 4. Start server
-docker compose -f docker/compose.yaml up -d
+# 4. Start server (run from the repo root; --project-directory . makes Compose load the root .env)
+docker compose --project-directory . -f docker/compose.yaml up -d
 
 # 5. Check health
 curl http://localhost:8080/health
@@ -94,3 +94,17 @@ Pin the image tag in `compose.yaml` to match your driver. Check available tags a
 **OOM / server crash**
 Reduce `LLAMA_CTX_SIZE` (try 4096) or switch to Q4_K_M quantization.
 Avoid running multiple inference jobs simultaneously.
+
+**`required variable LLAMA_MODEL_FILE is missing a value`**
+Compose v2 reads `.env` from the *project directory*, which defaults to the
+directory of the compose file (`docker/`) when you pass `-f docker/compose.yaml`.
+Always include `--project-directory .` from the repo root so the root `.env`
+is loaded:
+
+```powershell
+docker compose --project-directory . -f docker/compose.yaml up -d
+```
+
+Also confirm `LLAMA_MODEL_FILE` is a local filename (e.g.
+`Qwen3.5-9B-Q4_K_M.gguf`) — not a HuggingFace repo ID like
+`unsloth/Qwen3.5-9B-GGUF`.
