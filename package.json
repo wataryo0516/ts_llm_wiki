@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "gray-matter": "^4.0.0",
+    "openai": "^6.37.0",
     "zod": "^3.0.0"
   },
   "devDependencies": {
@@ -28,13 +29,13 @@
     "@typescript-eslint/eslint-plugin": "^8.0.0",
     "@typescript-eslint/parser": "^8.0.0",
     "@vitest/coverage-v8": "^2.0.0",
+    "cross-env": "^7.0.0",
     "eslint": "^9.0.0",
     "eslint-config-prettier": "^9.0.0",
     "prettier": "^3.0.0",
     "tsx": "^4.0.0",
     "typescript": "^5.5.0",
     "typescript-eslint": "^8.0.0",
-    "vitest": "^2.0.0",
-    "cross-env": "^7.0.0"
+    "vitest": "^2.0.0"
   }
 }

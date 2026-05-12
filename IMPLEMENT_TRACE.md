@@ -40,6 +40,17 @@
 - `docker/README.md`, `PLAN.md`: 上記に合わせ `huggingface-cli` 表記を `hf` CLI に整合(歴史記録 `report/llm-wiki-summary.md` は変更せず)。
 - 検証: PS 5.1 Desktop で `Join-Path` 解決が `...\models` を返すこと、`Get-Command hf` が PATH 解決することを確認。実ダウンロードは未実走(約 5.5 GB のため任意手動)。
 
+## [2026-05-12] phase-3 | LLM client and config layer
+
+- `src/config/env.ts`: zod で `LLAMA_BASE_URL` / `LLAMA_TIMEOUT_MS` を検証。未設定時はデフォルト値を適用。
+- `src/config/sampling.ts`: 6 つのサンプリング値の単一ソース。OpenAI 標準フィールド (`temperature`, `top_p`, `presence_penalty`) と llama.cpp 拡張フィールド (`top_k`, `min_p`, `repetition_penalty`) を分けて管理。
+- `src/llm/types.ts`: `Message`, `ChatOptions`, `LlmError`（`kind: "network"|"client"|"server"|"parse"`）を定義。
+- `src/llm/client.ts`: `chat(messages, opts?)` を export。`openai` SDK で llama.cpp の `/v1` を叩く。拡張フィールドは `RequestOptions.body` にマージして送信。指数バックオフ最大 3 回リトライ（5xx・ネットワークエラーのみ、4xx は即例外）。SDK 組み込みリトライは `maxRetries:0` で無効化。
+- `test/llm/client.test.ts`: `vi.mock` のファクトリでエラークラスを実物保持しつつ OpenAI コンストラクタのみモック。6 サンプリング値の送信確認・上書き優先度・4xx 即例外・5xx/ネットワークの 3 回リトライ・content null の parse エラーを検証（計 10 テスト）。
+- `test/llm/client.integration.test.ts`: `SKIP_LLM=false` 時のみ実行。`npm run test:llm` 専用（通常の `npm test` では完全スキップ）。
+- 依存追加: `openai`。
+- 発覚事項: openai SDK v4.x に `APIStatusError` は存在しない。`APIError`（HTTP ステータス付き基底クラス）と `APIConnectionError`（ネットワーク障害）に分けて instanceof 判定。
+
 ## [2026-05-10] fix | docker compose .env interpolation
 
 - 症状: `docker compose -f docker/compose.yaml up` がリポルートからでも `LLAMA_MODEL_FILE is missing a value` で失敗。
