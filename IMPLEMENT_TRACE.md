@@ -51,6 +51,18 @@
 - 依存追加: `openai`。
 - 発覚事項: openai SDK v4.x に `APIStatusError` は存在しない。`APIError`（HTTP ステータス付き基底クラス）と `APIConnectionError`（ネットワーク障害）に分けて instanceof 判定。
 
+## [2026-05-13] phase-5 | Index and log management
+
+- `src/wiki/categories.ts`: `groupByKind()` で `WikiPage[]` を `KnownKind`（entity/concept/synthesis/raw）でグループ化。`"index"` / `"log"` は `KIND_ORDER` 外なので自動除外。
+- `src/wiki/index.ts`: `rebuildIndex(roots?)` を export。`wiki/index.md` の `<!-- AUTO-INDEX:START -->` ～ `<!-- AUTO-INDEX:END -->` 間を差し替え。マーカー欠落時は `MissingIndexMarkerError`。Obsidian wikilink フォーマット `[[relPath|title]]` + optional ` — summary`。Windows パス区切りを `/` に変換。
+- `src/wiki/log.ts`: `appendLog(op, title, date?, roots?)` を export。フォーマット `## [YYYY-MM-DD] op | title`。同一エントリの重複チェックで冪等性を保証。`log.md` 未存在時は ENOENT をキャッチして新規作成。日付は `new Date().toLocaleDateString("sv-SE")` で外部依存なし。
+- `wiki/index.md`: AUTO-INDEX マーカー入りスケルトン（kind: index）。
+- `wiki/log.md`: 空ログスケルトン（kind: log）。
+- `test/wiki/index.test.ts`: `rebuildIndex` の 15 テスト（マーカーエラー・除外・ソート・wikilink・summary・冪等性・ネストパス）。
+- `test/wiki/log.test.ts`: `appendLog` の 12 テスト（作成・フォーマット・冪等性・追記・日付省略・空行区切り）。
+- 全 58 テスト通過（llm 統合テスト 1 件は SKIP_LLM 未設定でスキップ）。
+- 発覚事項: `serializePage` (gray-matter/js-yaml) が YYYY-MM-DD 日付値をクォートして出力するため、テストアサーションは `/updated: '?YYYY-MM-DD'?/` の regex マッチで吸収。
+
 ## [2026-05-10] fix | docker compose .env interpolation
 
 - 症状: `docker compose -f docker/compose.yaml up` がリポルートからでも `LLAMA_MODEL_FILE is missing a value` で失敗。
