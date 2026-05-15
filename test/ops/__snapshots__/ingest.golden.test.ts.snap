@@ -1,0 +1,89 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`golden snapshots > G1: entity page with all optional fields matches snapshot 1`] = `
+"---
+created: '2026-05-16'
+kind: entity
+sources:
+  - '[[raw/source]]'
+summary: A C++ inference engine for GGUF models.
+tags:
+  - inference
+  - gguf
+title: llama.cpp
+updated: '2026-05-16'
+---
+# llama.cpp
+
+A fast local inference engine.
+"
+`;
+
+exports[`golden snapshots > G2: update action preserves original created date in snapshot 1`] = `
+"---
+created: '2026-01-01'
+kind: entity
+sources:
+  - '[[raw/source]]'
+summary: Updated summary.
+title: Updated Title
+updated: '2026-05-16'
+---
+# Updated Title
+
+New content.
+"
+`;
+
+exports[`golden snapshots > G3: page without optional tags and sources matches snapshot 1`] = `
+"---
+created: '2026-05-16'
+kind: concept
+summary: Reducing model precision to decrease memory usage.
+title: Quantization
+updated: '2026-05-16'
+---
+# Quantization
+
+Reduces memory footprint.
+"
+`;
+
+exports[`golden snapshots > G4: concept kind page matches snapshot 1`] = `
+"---
+created: '2026-05-16'
+kind: concept
+sources:
+  - '[[raw/source]]'
+summary: Combining retrieval with generation for grounded answers.
+tags:
+  - rag
+  - retrieval
+title: Retrieval-Augmented Generation
+updated: '2026-05-16'
+---
+# Retrieval-Augmented Generation
+
+RAG augments LLMs with external knowledge.
+"
+`;
+
+exports[`golden snapshots > G5: synthesis page with multiple sources matches snapshot 1`] = `
+"---
+created: '2026-05-16'
+kind: synthesis
+sources:
+  - '[[raw/source]]'
+  - '[[wiki/entities/llama-cpp]]'
+summary: A synthesis of local LLM deployment considerations.
+tags:
+  - local-llm
+  - deployment
+title: Local LLM Setup Guide
+updated: '2026-05-16'
+---
+# Local LLM Setup Guide
+
+Running LLMs locally requires careful hardware selection.
+"
+`;

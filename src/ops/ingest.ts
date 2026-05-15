@@ -1,0 +1,219 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { chat } from "../llm/client.js";
+import { loadSchemas } from "../schema/loader.js";
+import { readPage, writePage, listPages, type WikiPage, type WikiRoots } from "../wiki/io.js";
+import { rebuildIndex, MissingIndexMarkerError } from "../wiki/index.js";
+import { appendLog } from "../wiki/log.js";
+import { defaultRoots, pathSafeJoin } from "../wiki/paths.js";
+import { parseIngestPlan } from "./ingest-plan.js";
+import { type IngestPlan } from "../schema/contracts.js";
+import type { Message } from "../llm/types.js";
+
+export interface IngestOptions {
+  rawPath: string;
+  apply: boolean;
+  roots?: WikiRoots;
+  schemaDir?: string;
+  date?: string;
+}
+
+export interface IngestResult {
+  plan: IngestPlan;
+  written: string[];
+  contradictions: string[];
+  schemaHash: string;
+}
+
+export class IngestError extends Error {
+  constructor(message: string, public readonly cause?: unknown) {
+    super(message);
+    this.name = "IngestError";
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+
+function buildUserMessage(
+  ingestPrompt: string,
+  rawSlug: string,
+  rawContent: string,
+  existingPages: WikiPage[],
+): string {
+  const context = existingPages
+    .map((p) => {
+      const title = String(p.matter["title"] ?? path.basename(p.filePath, ".md"));
+      const summary = String(p.matter["summary"] ?? "");
+      return `- [[${p.filePath}|${title}]]${summary ? ` — ${summary}` : ""}`;
+    })
+    .join("\n");
+
+  return [
+    "[SYSTEM RESTATEMENT]",
+    ingestPrompt,
+    "",
+    "## Source Document",
+    `Slug: ${rawSlug}`,
+    "---",
+    rawContent,
+    "---",
+    "",
+    "## Existing Wiki Pages",
+    context || "(empty — no existing wiki pages yet)",
+    "",
+    "Return only the JSON ingest plan, no other text.",
+  ].join("\n");
+}
+
+export async function runIngest(opts: IngestOptions): Promise<IngestResult> {
+  const roots = opts.roots ?? defaultRoots;
+  const today = opts.date ?? new Date().toLocaleDateString("sv-SE");
+
+  // 1. スキーマロード
+  const schemas = await loadSchemas(opts.schemaDir);
+
+  // 2. raw ソース読込
+  const rawPage = await readPage(opts.rawPath, roots);
+  if (rawPage.kind !== "raw") {
+    throw new IngestError(`Expected a raw/ file, got: ${opts.rawPath}`);
+  }
+  const rawSlug =
+    "raw/" +
+    path.relative(roots.rawRoot, rawPage.filePath).replace(/\\/g, "/").replace(/\.md$/, "");
+  const rawTitle = String(rawPage.matter["title"] ?? path.basename(opts.rawPath, ".md"));
+
+  // 3. 既存 wiki ページ一覧
+  const existingPages = await listPages(roots);
+
+  // 4. メッセージ構築
+  const messages: Message[] = [
+    { role: "system", content: schemas.system },
+    {
+      role: "user",
+      content: buildUserMessage(schemas.ingest, rawSlug, rawPage.content, existingPages),
+    },
+  ];
+
+  // 5. LLM 呼び出し
+  const llmResponse = await chat(messages);
+
+  // 6. プランパース・バリデーション
+  let plan: IngestPlan;
+  try {
+    plan = parseIngestPlan(llmResponse);
+  } catch (err) {
+    throw new IngestError(`Failed to parse ingest plan: ${String(err)}`, err);
+  }
+
+  // 7. ドライラン
+  if (!opts.apply) {
+    return { plan, written: [], contradictions: plan.contradictions, schemaHash: schemas.hash };
+  }
+
+  // 8. 適用フロー
+  // 8a. update アクションの既存ファイルをバックアップ
+  const backups = new Map<string, string>();
+  for (const page of plan.pages) {
+    if (page.action !== "update") continue;
+    const absPath = path.join(roots.wikiRoot, page.path.slice("wiki/".length));
+    try {
+      const original = await fs.readFile(absPath, "utf-8");
+      backups.set(absPath, original);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw new IngestError(`Failed to backup ${absPath} for rollback`, err);
+      }
+      // ENOENT: file does not exist yet, treat as create on rollback
+    }
+  }
+
+  // 8b. ページ書き込み
+  const written: string[] = [];
+  // Backup index.md so it can be restored if post-write steps fail
+  const indexPath = path.join(roots.wikiRoot, "index.md");
+  let indexBackup: string | undefined;
+  try {
+    indexBackup = await fs.readFile(indexPath, "utf-8");
+  } catch {
+    // index.md absent — no backup needed
+  }
+
+  try {
+    for (const page of plan.pages) {
+      const absPath = pathSafeJoin(roots.wikiRoot, page.path.slice("wiki/".length));
+
+      let fm: Record<string, unknown>;
+      if (page.action === "update" && backups.has(absPath)) {
+        const existing = await readPage(absPath, roots);
+        fm = {
+          ...existing.matter,
+          title: page.title,
+          kind: page.kind,
+          updated: today,
+          summary: page.summary,
+          ...(page.sources !== undefined && { sources: page.sources }),
+          ...(page.tags !== undefined && { tags: page.tags }),
+        };
+      } else {
+        fm = {
+          title: page.title,
+          kind: page.kind,
+          created: today,
+          updated: today,
+          summary: page.summary,
+          ...(page.sources !== undefined && { sources: page.sources }),
+          ...(page.tags !== undefined && { tags: page.tags }),
+        };
+      }
+
+      await writePage(absPath, page.content, fm, roots);
+      written.push(absPath);
+    }
+
+    // 8c. インデックス再構築
+    try {
+      await rebuildIndex(roots);
+    } catch (err) {
+      if (err instanceof MissingIndexMarkerError) {
+        console.warn(`[ingest] Warning: ${String(err)}`);
+      } else {
+        throw err;
+      }
+    }
+
+    // 8d. ログ追記
+    await appendLog("ingest", rawTitle, opts.date, roots);
+  } catch (err) {
+    // ロールバック
+    const rollbackErrors: string[] = [];
+    // Restore index.md if it was modified by rebuildIndex
+    if (indexBackup !== undefined) {
+      try {
+        await fs.writeFile(indexPath, indexBackup, "utf-8");
+      } catch (rbErr) {
+        rollbackErrors.push(`index.md: ${String(rbErr)}`);
+      }
+    }
+    for (const p of written) {
+      const wasCreate = !backups.has(p);
+      try {
+        if (wasCreate) {
+          await fs.rm(p, { force: true });
+        } else {
+          const original = backups.get(p);
+          if (original !== undefined) {
+            await fs.writeFile(p, original, "utf-8");
+          }
+        }
+      } catch (rbErr) {
+        rollbackErrors.push(`${p}: ${String(rbErr)}`);
+      }
+    }
+    const suffix =
+      rollbackErrors.length > 0
+        ? ` (rollback errors: ${rollbackErrors.join(", ")})`
+        : "";
+    throw new IngestError(`Failed to apply ingest plan: ${String(err)}${suffix}`, err);
+  }
+
+  return { plan, written, contradictions: plan.contradictions, schemaHash: schemas.hash };
+}
