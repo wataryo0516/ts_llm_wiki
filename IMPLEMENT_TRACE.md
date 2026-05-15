@@ -79,3 +79,13 @@
 - `src/schema/loader.ts`: 7 スキーマファイルを並列読込し SHA-256 ハッシュを生成する不変オブジェクトを返す。
 - `src/schema/contracts.ts`: `IngestPlanSchema` (上限 20 ページ) / `QueryResultSchema` / `LintReportSchema` を zod で定義。
 - テスト 26 件追加、総計 84 件グリーン。
+
+## [2026-05-16] phase-7 | Ingest パイプライン (MVP)
+
+- `src/ops/ingest-plan.ts`: `parseIngestPlan()` で LLM レスポンスを JSON パース → `IngestPlanSchema` (zod) 検証。コードフェンス自動除去。`IngestPlanParseError` で失敗種別を区別。
+- `src/ops/ingest.ts`: `runIngest()` を export。loadSchemas → readPage → listPages → chat → parsePlan → apply/dry-run の E2E パイプライン。`--apply` なしはドライラン (FS 変更ゼロ)。update アクションはバックアップ + マージ、create は frontmatter 新規生成。`rebuildIndex` (MissingIndexMarkerError は非致命的) → `appendLog` の順で後処理。エラー時はロールバック (create 削除 / update 復元 / index.md 復元)。
+- `src/cli.ts`: `commander` で `wiki ingest <rawFile> [--apply] [--schema-dir]` を実装。`wiki query` / `wiki lint` は Phase 8 スタブ (exit 1)。
+- `bin/wiki.mjs`: `node --import tsx src/cli.ts` をサブプロセスで起動するエントリポイント。error イベント・シグナル終了を適切にハンドル。
+- 依存追加: `commander ^12.0.0` (prod)。`package.json` に `bin` フィールドと `wiki` スクリプト追加。
+- テスト 23 件追加 (unit 15 件 + golden snapshot 5 件 = ingest.test.ts/ingest.golden.test.ts)、総計 107 件グリーン。
+- コードレビュー指摘を反映: `pathSafeJoin` でパストラバーサル多層防御 (W-1)、ENOENT 以外のバックアップ失敗を例外化 (W-3)、index.md をロールバック対象に追加 (C-2)、bin/wiki.mjs のシグナル・エラーハンドリング追加 (C-1)。
