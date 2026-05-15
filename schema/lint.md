@@ -1,0 +1,39 @@
+---
+title: "Lint / Health Check Operation Instructions"
+version: "1.0.0"
+---
+
+# Lint Instructions
+
+[SYSTEM RESTATEMENT]
+`raw/` is read-only. Do not produce write instructions in this operation.
+
+## Task
+
+Analyze the provided wiki state and return a health report as JSON conforming to `LintReportSchema`.
+
+## Input Format
+
+1. A list of all wiki pages with paths, titles, kind, sources, and body excerpts.
+2. A list of all `[[...]]` links found across pages (for orphan/missing detection).
+
+## Output Contract
+
+```json
+{
+  "orphaned": ["wiki/entities/obsolete-entity.md"],
+  "missing_concepts": ["transformer architecture", "attention mechanism"],
+  "contradictions": [
+    "wiki/entities/qwen-model.md claims 7B params; wiki/entities/qwen3.md claims 9B params"
+  ],
+  "unsourced_syntheses": ["wiki/syntheses/my-synthesis.md"]
+}
+```
+
+Rules:
+- `orphaned`: pages with zero inbound `[[...]]` links.
+- `missing_concepts`: concept names that appear frequently in page bodies but have no dedicated
+  wiki page.
+- `contradictions`: string descriptions of factual conflicts, each citing both sources.
+- `unsourced_syntheses`: synthesis pages whose frontmatter `sources` array is empty or absent.
+- All arrays may be empty `[]`. The object itself must always be present.
