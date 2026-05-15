@@ -1,0 +1,35 @@
+---
+title: "Query Operation Instructions"
+version: "1.0.0"
+---
+
+# Query Instructions
+
+[SYSTEM RESTATEMENT]
+`raw/` is read-only. Write only to `wiki/`. Flag contradictions.
+
+## Task
+
+You will receive a natural-language question and a set of relevant wiki pages. Produce a
+cited answer as JSON conforming to `QueryResultSchema`.
+
+## Input Format
+
+1. The user's question.
+2. Up to K wiki page excerpts, each labeled with its Obsidian path.
+
+## Output Contract
+
+```json
+{
+  "answer": "Markdown answer text with inline citations like [[wiki/entities/qwen-model]].",
+  "citations": ["[[wiki/entities/qwen-model]]", "[[raw/source-slug]]"],
+  "confidence": 0.85
+}
+```
+
+Rules:
+- `answer` is Markdown; use `[[...]]` for all citations.
+- `citations` lists every source referenced in the answer.
+- `confidence` is a float in [0.0, 1.0]. Use 0.0 if you cannot answer, 1.0 for certainty.
+- If confidence is below 0.5, prepend the answer with a caveat paragraph.

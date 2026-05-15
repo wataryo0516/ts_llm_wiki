@@ -72,3 +72,10 @@
   - `docker/compose.yaml`: `${LLAMA_MODEL_FILE:?...}` のエラーメッセージに具体例とローカルファイル名であることを明記。
   - `.env.example`: コメントで「ローカルファイル名であって repo ID ではない」を明示。
 - 検証: `docker compose --project-directory . -f docker/compose.yaml config` が `command: -m /models/Qwen3.5-9B-Q4_K_M.gguf` を出力することを確認。
+
+## [2026-05-15] phase-6 | スキーマ層とプロンプト
+
+- `schema/` 配下に system/ingest/query/lint プロンプトと page-templates を作成。
+- `src/schema/loader.ts`: 7 スキーマファイルを並列読込し SHA-256 ハッシュを生成する不変オブジェクトを返す。
+- `src/schema/contracts.ts`: `IngestPlanSchema` (上限 20 ページ) / `QueryResultSchema` / `LintReportSchema` を zod で定義。
+- テスト 26 件追加、総計 84 件グリーン。
