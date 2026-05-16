@@ -13,7 +13,7 @@ import OpenAI, {
   BadRequestError,
   InternalServerError,
 } from "openai";
-import { chat } from "../../src/llm/client.js";
+import { chat, chatWithUsage } from "../../src/llm/client.js";
 import { LlmError } from "../../src/llm/types.js";
 import { DEFAULT_SAMPLING, DEFAULT_SAMPLING_EXTRA } from "../../src/config/sampling.js";
 
@@ -188,6 +188,51 @@ describe("LlmError", () => {
     const connErr = new APIConnectionError({ message: "refused" });
     expect(apiErr).toBeInstanceOf(APIError);
     expect(connErr).toBeInstanceOf(APIConnectionError);
+  });
+});
+
+describe("chatWithUsage — usage / model / retries", () => {
+  it("usage と model を含む ChatResult を返す", async () => {
+    setupMockCreate(async () => ({
+      choices: [{ message: { content: "ok" } }],
+      usage: { prompt_tokens: 42, completion_tokens: 7 },
+      model: "qwen3.5-9b-q4_k_m",
+    }));
+
+    const result = await chatWithUsage([{ role: "user", content: "hi" }]);
+    expect(result.content).toBe("ok");
+    expect(result.usage).toEqual({ prompt_tokens: 42, completion_tokens: 7 });
+    expect(result.model).toBe("qwen3.5-9b-q4_k_m");
+    expect(result.retries).toBe(0);
+  });
+
+  it("usage 欠落時は null を返す", async () => {
+    setupMockCreate(async () => ({ choices: [{ message: { content: "ok" } }] }));
+
+    const result = await chatWithUsage([{ role: "user", content: "hi" }]);
+    expect(result.usage).toBeNull();
+    expect(result.model).toBe("default");
+  });
+
+  it("リトライ後成功時の retries が試行失敗回数と一致する", async () => {
+    const err = new InternalServerError(503, { message: "Unavailable" }, "Unavailable", undefined);
+    let count = 0;
+    const mockCreate = vi.fn(async () => {
+      count++;
+      if (count < 2) throw err;
+      return makeOkResponse("retry ok");
+    });
+    vi.mocked(OpenAI).mockImplementation(
+      () => ({ chat: { completions: { create: mockCreate } } }) as unknown as OpenAI
+    );
+    vi.spyOn(globalThis, "setTimeout").mockImplementation((fn) => {
+      (fn as () => void)();
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    });
+
+    const result = await chatWithUsage([{ role: "user", content: "hi" }]);
+    expect(result.content).toBe("retry ok");
+    expect(result.retries).toBe(1);
   });
 });
 

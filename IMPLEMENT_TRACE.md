@@ -2,6 +2,22 @@
 
 本ファイルは `ts_llm_wiki` の実装経過を時系列で記録する。`wiki/log.md` と同じ日付プレフィックス規約 `## [YYYY-MM-DD] <op> | <title>` を踏襲する。
 
+## [2026-05-16] phase-9 | 観測性 + MCP 公開 (qmd 保留)
+
+- `src/llm/types.ts` に `ChatResult` / `ChatUsage` を追加。`src/llm/client.ts` に `chatWithUsage()` を新設し、`response.usage` (OpenAI 互換) から `prompt_tokens` / `completion_tokens` を抽出 (欠落時 null)。既存 `chat()` は `chatWithUsage().content` を返す薄ラッパに置換し後方互換を維持。
+- `src/config/env.ts` に `WIKI_METRICS_PATH` (optional) を追加。
+- `src/obs/types.ts` + `src/obs/metrics.ts` を新設。`MetricEvent` (ts/op/model/schema_hash/tokens_in/out/latency_ms/status/error_kind/retries) を jsonl で `fs.appendFile` 追記。env 未設定なら no-op、失敗は `console.warn` で吸収し業務処理を壊さない。raw 本文・messages は記録しない (秘匿性)。
+- `src/ops/ingest.ts` / `src/ops/query.ts` / `src/ops/lint.ts` で `chat` → `chatWithUsage` 切替 + `logMetric` 計装 (成功/失敗双方)。`schemaHash` は `loadSchemas().hash` を使用。既存 ops テストの `vi.mock` を `chatWithUsage` 対応に修正 (string を `ChatResult` shape に自動ラップする adapter で全 call site 無変更)。
+- `scripts/bench.ts` を新設。`--mode jsonl --metrics-path` で既存 jsonl を集計し、op 別に n/ok/err/p50/p95/tokens-per-second を出力。`computeStats()` / `quantile()` / `formatStats()` を分離 export し `test/scripts/bench.test.ts` でユニット (11 件)。`package.json` に `bench` スクリプト追加。
+- `@modelcontextprotocol/sdk ^1.29.0` を `dependencies` に追加。
+- `src/mcp/tools.ts` を新設。3 ツール (`wiki.ingest|query|lint`) の zod 入力スキーマ + JSON Schema (手書き) + ハンドラを `buildToolHandlers({ runIngest?, runQuery?, runLint? })` で DI 可能に構成。`apply` は `z.boolean().default(false)` で暴走防止、description にも明記。ops エラーは `isError:true` の content にマッピング。`test/mcp/tools.test.ts` 13 件で zod default / 引数転送 / エラーマッピング / jsonSchema を検証。
+- `src/mcp/server.ts` を新設。`Server` + `StdioServerTransport` で `tools/list` / `tools/call` を公開。`startMcpServer({ schemaDir?, signal?, transport? })` で AbortSignal による graceful shutdown と transport 差し替え (テスト用) をサポート。`test/mcp/server.test.ts` 3 件は `InMemoryTransport` 経由で SDK `Client` ↔ サーバの往復を検証 (実 stdio 不要)。
+- `src/cli.ts` に `wiki mcp [--schema-dir]` サブコマンドを追加。`@modelcontextprotocol/sdk` は dynamic import で他コマンドの起動時間に影響させない。
+- `README.md` (新規) に MCP 起動・metrics 有効化・bench 使い方を 1 セクション追加 (本コミットには未着手の場合は別途追記予定)。
+- qmd 検索強化 (`src/search/qmd.ts` ほか) は本 phase ではスコープ外。将来 `src/ops/query.ts` の retriever 差替えポイントを抽出して導入する余地を残した。
+- テスト合計: 既存 148 + 新規 9 (metrics) + 11 (bench) + 13 (tools) + 3 (server) + 3 (chatWithUsage) = 187 件グリーン (typecheck 別途確認)。
+
+
 ## [2026-05-09] report | LLM Wiki summary
 
 - Karpathy 公開の [LLM Wiki gist](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) を読解。

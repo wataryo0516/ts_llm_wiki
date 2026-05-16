@@ -1,6 +1,5 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { chat } from "../llm/client.js";
 import { loadSchemas } from "../schema/loader.js";
 import { readPage, writePage, listPages, type WikiPage, type WikiRoots } from "../wiki/io.js";
 import { rebuildIndex, MissingIndexMarkerError } from "../wiki/index.js";
@@ -9,6 +8,7 @@ import { defaultRoots, pathSafeJoin } from "../wiki/paths.js";
 import { parseIngestPlan } from "./ingest-plan.js";
 import { type IngestPlan } from "../schema/contracts.js";
 import type { Message } from "../llm/types.js";
+import { instrumentChat } from "../obs/instrument.js";
 
 export interface IngestOptions {
   rawPath: string;
@@ -93,8 +93,11 @@ export async function runIngest(opts: IngestOptions): Promise<IngestResult> {
     },
   ];
 
-  // 5. LLM 呼び出し
-  const llmResponse = await chat(messages);
+  // 5. LLM 呼び出し (計装)
+  const { content: llmResponse } = await instrumentChat(
+    { op: "ingest", schemaHash: schemas.hash },
+    messages,
+  );
 
   // 6. プランパース・バリデーション
   let plan: IngestPlan;

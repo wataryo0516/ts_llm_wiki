@@ -81,6 +81,28 @@ program
   });
 
 program
+  .command("mcp")
+  .description("Start MCP stdio server exposing wiki.ingest|query|lint tools")
+  .option("--schema-dir <dir>", "Override schema directory path")
+  .action(async (options: { schemaDir?: string }) => {
+    const ac = new AbortController();
+    const onSignal = (): void => ac.abort();
+    process.on("SIGINT", onSignal);
+    process.on("SIGTERM", onSignal);
+    try {
+      const { startMcpServer } = await import("./mcp/server.js");
+      await startMcpServer({
+        ...(options.schemaDir !== undefined && { schemaDir: options.schemaDir }),
+        signal: ac.signal,
+      });
+      // stdio が閉じるまでプロセスは生きる (MCP SDK 側で読み続ける)
+    } catch (err) {
+      process.stderr.write(`MCP server failed: ${String(err)}\n`);
+      process.exit(1);
+    }
+  });
+
+program
   .command("lint")
   .description("Lint the wiki for structural issues and contradictions")
   .option("--strict", "Exit non-zero if issues are found", false)
