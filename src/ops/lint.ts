@@ -1,12 +1,12 @@
 import path from "node:path";
 import { z } from "zod";
-import { chat } from "../llm/client.js";
 import { loadSchemas } from "../schema/loader.js";
 import { LintReportSchema, type LintReport } from "../schema/contracts.js";
 import { listPages, writePage, type WikiPage, type WikiRoots } from "../wiki/io.js";
 import { defaultRoots } from "../wiki/paths.js";
 import { buildInboundGraph, findOrphaned, findUnsourcedSyntheses } from "../wiki/links.js";
 import type { Message } from "../llm/types.js";
+import { instrumentChat } from "../obs/instrument.js";
 
 const LlmLintFieldsSchema = z.object({
   missing_concepts: z.array(z.string()),
@@ -157,7 +157,10 @@ export async function runLint(opts: LintOptions): Promise<LintOutput> {
     { role: "system", content: schemas.system },
     { role: "user", content: buildLintUserMessage(schemas.lint, pages, graph, roots.wikiRoot) },
   ];
-  const llmResponse = await chat(messages);
+  const { content: llmResponse } = await instrumentChat(
+    { op: "lint", schemaHash: schemas.hash },
+    messages,
+  );
 
   let llmFields: Pick<LintReport, "missing_concepts" | "contradictions">;
   try {

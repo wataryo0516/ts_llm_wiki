@@ -3,16 +3,22 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 
-vi.mock("../../src/llm/client.js", () => ({ chat: vi.fn() }));
+vi.mock("../../src/llm/client.js", () => ({ chatWithUsage: vi.fn() }));
 vi.mock("../../src/schema/loader.js", () => ({ loadSchemas: vi.fn() }));
 
-import { chat } from "../../src/llm/client.js";
+import { chatWithUsage } from "../../src/llm/client.js";
 import { loadSchemas } from "../../src/schema/loader.js";
 import { runQuery, QueryError } from "../../src/ops/query.js";
 import type { WikiRoots } from "../../src/wiki/paths.js";
 import type { SchemaContent } from "../../src/schema/loader.js";
 
-const mockChat = vi.mocked(chat);
+const rawChatMock = vi.mocked(chatWithUsage);
+const wrapResult = (s: string) => ({ content: s, usage: null, model: "default", retries: 0 });
+const mockChat = {
+  mockResolvedValue: (s: string) => rawChatMock.mockResolvedValue(wrapResult(s)),
+  mockResolvedValueOnce: (s: string) => rawChatMock.mockResolvedValueOnce(wrapResult(s)),
+  mockClear: () => rawChatMock.mockClear(),
+};
 const mockLoadSchemas = vi.mocked(loadSchemas);
 
 const FAKE_SCHEMAS: Readonly<SchemaContent> = Object.freeze({

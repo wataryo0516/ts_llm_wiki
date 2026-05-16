@@ -15,6 +15,18 @@ export interface ChatOptions {
   signal?: AbortSignal;
 }
 
+export interface ChatUsage {
+  prompt_tokens: number;
+  completion_tokens: number;
+}
+
+export interface ChatResult {
+  content: string;
+  usage: ChatUsage | null;
+  model: string;
+  retries: number;
+}
+
 export type LlmErrorKind = "network" | "client" | "server" | "parse";
 
 export class LlmError extends Error {

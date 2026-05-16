@@ -77,6 +77,51 @@ ts_llm_wiki/
 └─ IMPLEMENT_TRACE.md
 ```
 
+## MCP Server (Phase 9)
+
+`wiki.ingest` / `wiki.query` / `wiki.lint` を MCP (Model Context Protocol) ツールとして公開できる。Claude Code / OpenCode などから stdio で接続する。
+
+```bash
+# 起動 (stdio サーバ)
+npm run wiki -- mcp
+
+# Claude Code (config.json) などからは次のような mcpServers エントリで接続:
+# {
+#   "mcpServers": {
+#     "ts-llm-wiki": {
+#       "command": "node",
+#       "args": ["--import", "tsx", "<absolute path>/src/cli.ts", "mcp"]
+#     }
+#   }
+# }
+```
+
+`wiki.ingest` は `apply` 既定 `false` (dry-run)。書込みには `{"apply": true}` を明示指定する必要がある。
+
+> **注意**: MCP サーバは起動時の `cwd` を `wiki/` ・ `raw/` の親ディレクトリ (プロジェクトルート) として解釈する。Claude Code 等から起動する場合は `cwd` をプロジェクトルートに固定するか、`rawPath` を絶対パスで渡す。プログラム的に固定したい場合は `startMcpServer({ roots: { wikiRoot, rawRoot } })` を直接呼ぶ。
+
+## Observability (Phase 9)
+
+`WIKI_METRICS_PATH` を設定すると、各 LLM 呼出が jsonl で追記される (未設定なら完全 no-op)。raw 本文・messages 内容は記録されない。
+
+```bash
+# 1 ingest を計測しながら実行
+WIKI_METRICS_PATH=.wiki-metrics.jsonl npm run wiki -- ingest raw/sample.md --apply
+```
+
+各行: `{"ts":"...","op":"ingest","model":"...","schema_hash":"...","tokens_in":N,"tokens_out":N,"latency_ms":N,"status":"ok","retries":0}`
+
+> **注意**: 観測ロガーは同一プロセス内の連続追記前提。複数プロセスから同一 `WIKI_METRICS_PATH` を共有すると行混入の可能性があるため、並行運用時はプロセス別パス (例: `WIKI_METRICS_PATH=.metrics/${PID}.jsonl`) に分けること。
+
+## Bench (Phase 9)
+
+```bash
+# jsonl メトリクスを op 別に集計 (p50/p95/トークン/秒/失敗率)
+npm run bench -- --metrics-path .wiki-metrics.jsonl
+```
+
+出力例: `op=ingest n=5 ok=5 err=0 err_rate=0.0% p50=2143ms p95=3801ms tok_in/s=412.3 tok_out/s=78.5`
+
 ## IMPLEMENT_TRACE.md Convention
 
 Each phase completion appends one entry:

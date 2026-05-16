@@ -1,6 +1,5 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { chat } from "../llm/client.js";
 import { loadSchemas } from "../schema/loader.js";
 import { QueryResultSchema, type QueryResult } from "../schema/contracts.js";
 import { listPages, writePage, type WikiPage, type WikiRoots } from "../wiki/io.js";
@@ -8,6 +7,7 @@ import { rebuildIndex, MissingIndexMarkerError } from "../wiki/index.js";
 import { appendLog } from "../wiki/log.js";
 import { defaultRoots, pathSafeJoin } from "../wiki/paths.js";
 import type { Message } from "../llm/types.js";
+import { instrumentChat } from "../obs/instrument.js";
 
 export interface QueryOptions {
   question: string;
@@ -113,7 +113,10 @@ export async function runQuery(opts: QueryOptions): Promise<QueryOutput> {
     { role: "user", content: buildQueryUserMessage(schemas.query, opts.question, pages, roots.wikiRoot) },
   ];
 
-  const llmResponse = await chat(messages);
+  const { content: llmResponse } = await instrumentChat(
+    { op: "query", schemaHash: schemas.hash },
+    messages,
+  );
 
   let result: QueryResult;
   try {

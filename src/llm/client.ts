@@ -1,7 +1,7 @@
 import OpenAI, { APIConnectionError, APIError, APIUserAbortError } from "openai";
 import { loadEnv, type Env } from "../config/env.js";
 import { DEFAULT_SAMPLING, DEFAULT_SAMPLING_EXTRA } from "../config/sampling.js";
-import { LlmError, type ChatOptions, type Message } from "./types.js";
+import { LlmError, type ChatOptions, type ChatResult, type ChatUsage, type Message } from "./types.js";
 
 const MAX_RETRIES = 3;
 const BACKOFF_BASE_MS = 500;
@@ -15,7 +15,26 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export async function chat(messages: Message[], opts: ChatOptions = {}): Promise<string> {
+function extractUsage(response: unknown): ChatUsage | null {
+  if (typeof response !== "object" || response === null) return null;
+  const usage = (response as { usage?: unknown }).usage;
+  if (typeof usage !== "object" || usage === null) return null;
+  const prompt = (usage as { prompt_tokens?: unknown }).prompt_tokens;
+  const completion = (usage as { completion_tokens?: unknown }).completion_tokens;
+  if (typeof prompt !== "number" || typeof completion !== "number") return null;
+  return { prompt_tokens: prompt, completion_tokens: completion };
+}
+
+function extractModel(response: unknown, fallback: string): string {
+  if (typeof response !== "object" || response === null) return fallback;
+  const m = (response as { model?: unknown }).model;
+  return typeof m === "string" && m.length > 0 ? m : fallback;
+}
+
+export async function chatWithUsage(
+  messages: Message[],
+  opts: ChatOptions = {},
+): Promise<ChatResult> {
   let env: Env;
   try {
     env = loadEnv();
@@ -68,7 +87,12 @@ export async function chat(messages: Message[], opts: ChatOptions = {}): Promise
       if (content == null || content.trim() === "") {
         throw new LlmError("parse", "Empty content in LLM response");
       }
-      return content;
+      return {
+        content,
+        usage: extractUsage(response),
+        model: extractModel(response, model),
+        retries: attempt,
+      };
     } catch (err) {
       if (err instanceof LlmError) throw err;
 
@@ -97,4 +121,9 @@ export async function chat(messages: Message[], opts: ChatOptions = {}): Promise
   }
 
   throw lastError ?? new LlmError("network", "Max retries exceeded");
+}
+
+export async function chat(messages: Message[], opts: ChatOptions = {}): Promise<string> {
+  const result = await chatWithUsage(messages, opts);
+  return result.content;
 }
