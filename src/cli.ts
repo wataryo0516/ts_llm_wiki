@@ -1,6 +1,8 @@
 import path from "node:path";
 import { Command } from "commander";
 import { runIngest } from "./ops/ingest.js";
+import { runQuery } from "./ops/query.js";
+import { runLint } from "./ops/lint.js";
 
 export const program = new Command();
 
@@ -42,18 +44,69 @@ program
 
 program
   .command("query <question>")
-  .description("Query the wiki (not yet implemented — Phase 8)")
-  .action(() => {
-    process.stderr.write("query: not yet implemented (Phase 8)\n");
-    process.exit(1);
+  .description("Query the wiki with a natural-language question")
+  .option("--file-back", "Save answer as synthesis page if confidence >= 0.7", false)
+  .option("--top-k <n>", "Max pages in context (0 = all)", "0")
+  .option("--schema-dir <dir>", "Override schema directory path")
+  .action(async (question: string, options: { fileBack: boolean; topK: string; schemaDir?: string }) => {
+    const topK = parseInt(options.topK, 10);
+    try {
+      const result = await runQuery({
+        question,
+        fileBack: options.fileBack,
+        topK: Number.isFinite(topK) && topK > 0 ? topK : undefined,
+        schemaDir: options.schemaDir,
+      });
+
+      process.stdout.write(`\n${result.answer}\n`);
+      process.stdout.write(`\nConfidence: ${result.confidence.toFixed(2)}\n`);
+
+      if (result.citations.length > 0) {
+        process.stdout.write(`\nCitations (${result.citations.length}):\n`);
+        for (const c of result.citations) {
+          process.stdout.write(`  ${c}\n`);
+        }
+      }
+
+      if (result.savedTo) {
+        process.stdout.write(`\n[FILE-BACK] Saved to: ${result.savedTo}\n`);
+      }
+    } catch (err) {
+      process.stderr.write(`Error: ${String(err)}\n`);
+      process.exit(1);
+    }
   });
 
 program
   .command("lint")
-  .description("Lint the wiki (not yet implemented — Phase 8)")
-  .action(() => {
-    process.stderr.write("lint: not yet implemented (Phase 8)\n");
-    process.exit(1);
+  .description("Lint the wiki for structural issues and contradictions")
+  .option("--strict", "Exit non-zero if issues are found", false)
+  .option("--schema-dir <dir>", "Override schema directory path")
+  .action(async (options: { strict: boolean; schemaDir?: string }) => {
+    try {
+      const result = await runLint({ strict: options.strict, schemaDir: options.schemaDir });
+      const { report, reportPath } = result;
+      const totalIssues =
+        report.orphaned.length +
+        report.missing_concepts.length +
+        report.contradictions.length +
+        report.unsourced_syntheses.length;
+
+      process.stdout.write(`\nLint report: ${reportPath}\n`);
+      process.stdout.write(`\nSummary:\n`);
+      process.stdout.write(`  Orphaned pages:      ${report.orphaned.length}\n`);
+      process.stdout.write(`  Missing concepts:    ${report.missing_concepts.length}\n`);
+      process.stdout.write(`  Contradictions:      ${report.contradictions.length}\n`);
+      process.stdout.write(`  Unsourced syntheses: ${report.unsourced_syntheses.length}\n`);
+
+      if (options.strict && totalIssues > 0) {
+        process.stderr.write(`\n[STRICT] ${totalIssues} issue(s) found.\n`);
+        process.exit(1);
+      }
+    } catch (err) {
+      process.stderr.write(`Error: ${String(err)}\n`);
+      process.exit(1);
+    }
   });
 
 program.parseAsync(process.argv).catch((err: unknown) => {
