@@ -1,4 +1,5 @@
 import path from "node:path";
+import { z } from "zod";
 import { chat } from "../llm/client.js";
 import { loadSchemas } from "../schema/loader.js";
 import { LintReportSchema, type LintReport } from "../schema/contracts.js";
@@ -6,6 +7,11 @@ import { listPages, writePage, type WikiPage, type WikiRoots } from "../wiki/io.
 import { defaultRoots } from "../wiki/paths.js";
 import { buildInboundGraph, findOrphaned, findUnsourcedSyntheses } from "../wiki/links.js";
 import type { Message } from "../llm/types.js";
+
+const LlmLintFieldsSchema = z.object({
+  missing_concepts: z.array(z.string()),
+  contradictions: z.array(z.string()),
+});
 
 export interface LintOptions {
   strict?: boolean;
@@ -48,9 +54,9 @@ function parseLlmLintFields(
       err,
     );
   }
-  const r = LintReportSchema.safeParse(parsed);
+  const r = LlmLintFieldsSchema.safeParse(parsed);
   if (!r.success) {
-    throw new LintError(`LintReport validation failed: ${r.error.message}`, r.error);
+    throw new LintError(`LLM lint fields validation failed: ${r.error.message}`, r.error);
   }
   return { missing_concepts: r.data.missing_concepts, contradictions: r.data.contradictions };
 }

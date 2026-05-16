@@ -85,7 +85,7 @@ describe("runQuery — basic output", () => {
     expect(result.answer).toBe("The answer to your question.");
   });
 
-  it("Q3: strips plain code fence without json label", async () => {
+  it("Q2b: strips plain code fence without json label", async () => {
     const fenced = "```\n" + makeQueryJson({ confidence: 0.75 }) + "\n```";
     mockChat.mockResolvedValue(fenced);
     const result = await runQuery({ question: "Anything?", roots, date: "2026-05-16" });
@@ -112,7 +112,7 @@ describe("runQuery — basic output", () => {
 });
 
 describe("runQuery — file-back disabled", () => {
-  it("Q3: fileBack=false does not write any synthesis file", async () => {
+  it("Q11: fileBack=false does not write any synthesis file", async () => {
     mockChat.mockResolvedValue(makeQueryJson({ confidence: 0.9 }));
     const result = await runQuery({ question: "What is foo?", fileBack: false, roots, date: "2026-05-16" });
     expect(result.savedTo).toBeUndefined();

@@ -50,6 +50,9 @@ program
   .option("--schema-dir <dir>", "Override schema directory path")
   .action(async (question: string, options: { fileBack: boolean; topK: string; schemaDir?: string }) => {
     const topK = parseInt(options.topK, 10);
+    if (!Number.isFinite(topK)) {
+      process.stderr.write(`[WARN] --top-k "${options.topK}" is not a valid integer; using all pages.\n`);
+    }
     try {
       const result = await runQuery({
         question,

@@ -1,3 +1,4 @@
+import fs from "node:fs/promises";
 import path from "node:path";
 import { chat } from "../llm/client.js";
 import { loadSchemas } from "../schema/loader.js";
@@ -128,6 +129,12 @@ export async function runQuery(opts: QueryOptions): Promise<QueryOutput> {
     const relPath = `syntheses/${slug}.md`;
     const absPath = pathSafeJoin(roots.wikiRoot, relPath);
 
+    const indexPath = path.join(roots.wikiRoot, "index.md");
+    let indexBackup: string | undefined;
+    try {
+      indexBackup = await fs.readFile(indexPath, "utf-8");
+    } catch { /* index.md may not exist */ }
+
     const content = result.answer;
     const fm: Record<string, unknown> = {
       title: opts.question.slice(0, 80),
@@ -142,13 +149,21 @@ export async function runQuery(opts: QueryOptions): Promise<QueryOutput> {
     await writePage(absPath, content, fm, roots);
 
     try {
-      await rebuildIndex(roots);
+      try {
+        await rebuildIndex(roots);
+      } catch (err) {
+        if (!(err instanceof MissingIndexMarkerError)) throw err;
+        console.warn(`[query] Warning: ${String(err)}`);
+      }
+      await appendLog("query", opts.question, opts.date, roots);
     } catch (err) {
-      if (!(err instanceof MissingIndexMarkerError)) throw err;
-      console.warn(`[query] Warning: ${String(err)}`);
+      await fs.rm(absPath, { force: true });
+      if (indexBackup !== undefined) {
+        try { await fs.writeFile(indexPath, indexBackup, "utf-8"); } catch { /* best effort */ }
+      }
+      throw new QueryError(`File-back post-write step failed: ${String(err)}`, err);
     }
 
-    await appendLog("query", opts.question, opts.date, roots);
     savedTo = `wiki/${relPath}`;
   }
 
