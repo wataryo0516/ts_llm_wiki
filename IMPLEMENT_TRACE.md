@@ -80,6 +80,14 @@
 - `src/schema/contracts.ts`: `IngestPlanSchema` (上限 20 ページ) / `QueryResultSchema` / `LintReportSchema` を zod で定義。
 - テスト 26 件追加、総計 84 件グリーン。
 
+## [2026-05-16] phase-8 | Query と Lint コマンド
+
+- `src/wiki/links.ts`: `extractLinks()` (Obsidian `[[slug]]` / エイリアス / wiki/ プレフィックス対応) / `buildInboundGraph()` (全ページ事前登録、自己リンク除外) / `findOrphaned()` (index・log・_lint-report 除外) / `findUnsourcedSyntheses()` を新規実装。
+- `src/ops/query.ts`: `runQuery()` を export。loadSchemas → listPages → chat → parseQueryResult の E2E。`--file-back` かつ confidence ≥ 0.7 で syntheses/ に保存 → rebuildIndex → appendLog。`QueryError` で JSON/zod 失敗を区別。
+- `src/ops/lint.ts`: `runLint()` を export。構造解析 (links.ts) で orphaned/unsourced を確定 → LLM で missing_concepts/contradictions を取得 → 統合 → `_lint-report.md` に書込み。`--strict` 時は issues > 0 で exit(1)。`LintError` で失敗種別を区別。
+- `src/cli.ts`: `wiki query <question> [--file-back] [--top-k] [--schema-dir]` と `wiki lint [--strict] [--schema-dir]` を Phase 8 スタブから完全実装に置換。
+- テスト 41 件追加 (links 18 件 + query 12 件 + lint 11 件)、総計 148 件グリーン。型チェック (src + test) エラーなし。
+
 ## [2026-05-16] phase-7 | Ingest パイプライン (MVP)
 
 - `src/ops/ingest-plan.ts`: `parseIngestPlan()` で LLM レスポンスを JSON パース → `IngestPlanSchema` (zod) 検証。コードフェンス自動除去。`IngestPlanParseError` で失敗種別を区別。
