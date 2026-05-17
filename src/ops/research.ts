@@ -10,6 +10,8 @@ import { runIngest, type IngestResult } from "./ingest.js";
 import type { Message } from "../llm/types.js";
 
 export const HARD_RAW_LIMIT = 20;
+export const MAX_QUERIES = 10;
+export const MAX_RESULTS_PER_QUERY = 20;
 
 export interface ResearchOptions {
   theme: string;
@@ -55,10 +57,11 @@ const QueriesResponseSchema = z.object({
 });
 
 function slugify(input: string, max = 60): string {
+  // Unicode カテゴリ L/N を残し、非対応文字は捨てる。日本語・中国語等 CJK もそのまま許容。
   const base = input
     .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[^\w\s-]/g, "")
+    .normalize("NFKC")
+    .replace(/[^\p{L}\p{N}\s_-]+/gu, "")
     .trim()
     .replace(/[\s_]+/g, "-")
     .replace(/-+/g, "-")
@@ -90,15 +93,16 @@ function buildResultSlug(r: SearchResult, used: Set<string>): string {
 }
 
 function buildRawMd(r: SearchResult, fetchedAt: string): string {
+  // 全文字列は JSON.stringify で囲む — 改行や特殊文字を含む外部入力でも frontmatter が壊れない。
   const fmLines = [
     "---",
     `title: ${JSON.stringify(r.title)}`,
-    `url: ${r.url}`,
+    `url: ${JSON.stringify(r.url)}`,
     `query: ${JSON.stringify(r.query)}`,
     `source: tavily`,
-    `fetched_at: ${fetchedAt}`,
+    `fetched_at: ${JSON.stringify(fetchedAt)}`,
     `score: ${r.score}`,
-    ...(r.published_date ? [`published_date: ${r.published_date}`] : []),
+    ...(r.published_date ? [`published_date: ${JSON.stringify(r.published_date)}`] : []),
     "---",
     "",
     `# ${r.title}`,
@@ -169,8 +173,14 @@ export async function runResearch(opts: ResearchOptions): Promise<ResearchResult
   if (!Number.isInteger(opts.queries) || opts.queries <= 0) {
     throw new ResearchError("queries must be a positive integer");
   }
+  if (opts.queries > MAX_QUERIES) {
+    throw new ResearchError(`queries must be <= ${MAX_QUERIES} (cost guard)`);
+  }
   if (!Number.isInteger(opts.resultsPerQuery) || opts.resultsPerQuery <= 0) {
     throw new ResearchError("resultsPerQuery must be a positive integer");
+  }
+  if (opts.resultsPerQuery > MAX_RESULTS_PER_QUERY) {
+    throw new ResearchError(`resultsPerQuery must be <= ${MAX_RESULTS_PER_QUERY} (cost guard)`);
   }
 
   const env = loadEnv();
@@ -188,17 +198,23 @@ export async function runResearch(opts: ResearchOptions): Promise<ResearchResult
   const queries = parseQueries(llm.content, opts.queries);
 
   // 2. 各クエリで Tavily 検索 (並列)
+  // 共通 AbortController で auth 失敗時に残り fetch を即座に打ち切る (無駄打ち・課金防止)
+  const abortCtrl = new AbortController();
+  const forwardAbort = (): void => abortCtrl.abort();
+  if (opts.signal) opts.signal.addEventListener("abort", forwardAbort, { once: true });
+
   const searchCounts: Record<string, number> = {};
   const searchPromises = queries.map((q) =>
     tavilySearch({
       query: q,
       apiKey,
       maxResults: opts.resultsPerQuery,
-      ...(opts.signal !== undefined && { signal: opts.signal }),
+      signal: abortCtrl.signal,
     }).catch((err) => {
       // 1 クエリの失敗で全体を止めない: 空配列で続行 (上位で件数集計可)
       if (err instanceof SearchError && err.kind === "auth") {
-        // auth エラーは致命的 — 再 throw して runResearch を失敗させる
+        // auth エラーは致命的 — 残り fetch を打ち切ってから再 throw
+        abortCtrl.abort();
         throw err;
       }
       // それ以外はログのみ

@@ -12,7 +12,8 @@ import { chatWithUsage } from "../../src/llm/client.js";
 import { loadSchemas, type SchemaContent } from "../../src/schema/loader.js";
 import { tavilySearch } from "../../src/search/tavily.js";
 import { runIngest } from "../../src/ops/ingest.js";
-import { runResearch, ResearchError } from "../../src/ops/research.js";
+import { runResearch, ResearchError, MAX_QUERIES, MAX_RESULTS_PER_QUERY } from "../../src/ops/research.js";
+import { SearchError } from "../../src/search/types.js";
 import type { WikiRoots } from "../../src/wiki/paths.js";
 import type { SearchResult } from "../../src/search/types.js";
 
@@ -248,5 +249,114 @@ describe("runResearch — query failure handling", () => {
 
     expect(r.totalFetched).toBe(2);
     expect(r.uniqueCount).toBe(2);
+  });
+
+  it("aborts remaining searches when one returns auth error (C-1)", async () => {
+    mockChatOnce(JSON.stringify({ queries: ["q1", "q2", "q3"] }));
+    let observedSignal: AbortSignal | undefined;
+    mockTavily.mockImplementation(async (input) => {
+      if (input.query === "q1") {
+        throw new SearchError("auth", "401");
+      }
+      // Remaining queries observe the shared signal and should already be aborted.
+      observedSignal = input.signal;
+      return [];
+    });
+
+    await expect(
+      runResearch({ theme: "Auth", apply: false, queries: 3, resultsPerQuery: 5, roots }),
+    ).rejects.toMatchObject({
+      name: "ResearchError",
+      cause: expect.objectContaining({ kind: "auth" }) as unknown,
+    });
+    // 共通 controller が abort されたことの確認 (auth catch 内で abortCtrl.abort())
+    expect(observedSignal?.aborted).toBe(true);
+  });
+});
+
+describe("runResearch — upper bounds (C-6)", () => {
+  it(`rejects queries > MAX_QUERIES (${MAX_QUERIES})`, async () => {
+    await expect(
+      runResearch({
+        theme: "x",
+        apply: false,
+        queries: MAX_QUERIES + 1,
+        resultsPerQuery: 5,
+        roots,
+      }),
+    ).rejects.toMatchObject({ message: expect.stringContaining("cost guard") });
+  });
+
+  it(`rejects resultsPerQuery > MAX_RESULTS_PER_QUERY (${MAX_RESULTS_PER_QUERY})`, async () => {
+    await expect(
+      runResearch({
+        theme: "x",
+        apply: false,
+        queries: 3,
+        resultsPerQuery: MAX_RESULTS_PER_QUERY + 1,
+        roots,
+      }),
+    ).rejects.toMatchObject({ message: expect.stringContaining("cost guard") });
+  });
+});
+
+describe("runResearch — Unicode slugify (C-5)", () => {
+  it("preserves CJK characters in theme and result slugs", async () => {
+    mockChatOnce(JSON.stringify({ queries: ["量子化"] }));
+    mockTavily.mockResolvedValueOnce([
+      {
+        title: "量子化の基礎",
+        url: "https://example.com/jp/quant",
+        content: "本文",
+        score: 0.9,
+        query: "量子化",
+      },
+    ]);
+    const r = await runResearch({
+      theme: "GGUF 量子化フォーマット",
+      apply: false,
+      queries: 1,
+      resultsPerQuery: 5,
+      roots,
+    });
+    expect(r.themeSlug).toContain("量子化");
+    expect(r.planned[0]?.rawPath).toContain("量子化");
+  });
+});
+
+describe("runResearch — frontmatter escaping (C-3)", () => {
+  it("escapes url/published_date containing special characters via JSON.stringify", async () => {
+    mockChatOnce(JSON.stringify({ queries: ["q1"] }));
+    mockTavily.mockResolvedValueOnce([
+      {
+        title: "Tricky",
+        url: 'https://example.com/path?q="quoted"&n=\nbreak',
+        content: "body",
+        score: 0.5,
+        published_date: "2025-01-01\n--- injected ---",
+        query: "q1",
+      },
+    ]);
+    mockIngest.mockResolvedValue({
+      plan: { pages: [], contradictions: [] },
+      written: [],
+      contradictions: [],
+      schemaHash: FAKE_SCHEMAS.hash,
+    });
+
+    const r = await runResearch({
+      theme: "Escape",
+      apply: true,
+      queries: 1,
+      resultsPerQuery: 5,
+      roots,
+    });
+    const text = await fs.readFile(r.written[0]!, "utf-8");
+    // 改行/二重引用符が JSON エスケープされて、frontmatter 区切りを破壊していないこと
+    expect(text).toContain('url: "https://example.com/path?q=\\"quoted\\"&n=\\nbreak"');
+    expect(text).toContain('published_date: "2025-01-01\\n--- injected ---"');
+    // frontmatter は --- で正しく閉じている
+    const fmEnd = text.indexOf("\n---\n", 4);
+    expect(fmEnd).toBeGreaterThan(0);
   });
 });
