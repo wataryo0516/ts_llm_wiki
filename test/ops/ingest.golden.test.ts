@@ -26,6 +26,7 @@ const FAKE_SCHEMAS: Readonly<SchemaContent> = Object.freeze({
   ingest: "# Ingest",
   query: "# Query",
   lint: "# Lint",
+  augment: "# Augment",
   templates: Object.freeze({ entity: "# Entity", concept: "# Concept", synthesis: "# Synthesis" }),
   hash: "golden-hash",
 });

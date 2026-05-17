@@ -1,6 +1,6 @@
 import type { LlmErrorKind } from "../llm/types.js";
 
-export type OpName = "ingest" | "query" | "lint";
+export type OpName = "ingest" | "query" | "lint" | "research";
 
 export interface MetricEvent {
   ts: string;

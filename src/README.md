@@ -6,7 +6,7 @@
 
 - 対象バージョン: `0.1.0`（[package.json](../package.json)）
 - CLI フレームワーク: Commander.js v12
-- サブコマンド: `ingest` / `query` / `lint` / `mcp`
+- サブコマンド: `ingest` / `query` / `lint` / `research` / `mcp`
 
 ---
 
@@ -266,7 +266,98 @@ GitHub Actions 例:
 
 ---
 
-## 6. `wiki mcp`
+## 6. `wiki research <theme>`
+
+テーマを LLM で複数検索クエリに拡張 → [Tavily](https://tavily.com) Web 検索 → 各結果を md 化して `raw/research/<theme-slug>/` に保存 → `--apply` 指定なら各 raw を即座に `ingest --apply` で wiki/ に反映、という連鎖を行う。
+
+### オプション
+
+| オプション | 既定値 | 説明 |
+|---|---|---|
+| `--apply` | `false` | 未指定なら raw 計画表示のみ (FS への書込みも ingest 実行もなし)。指定すると raw 書込み + 各 raw を `runIngest({apply: true})` で順次処理。|
+| `--queries <n>` | `3` | LLM に生成させる検索クエリ数。重複は内部で除外。|
+| `--results-per-query <n>` | `5` | Tavily 1 クエリあたりの最大結果数。合計が `ingest` の 20 ページ上限を超える場合は上位 20 件にクランプ。|
+| `--schema-dir <dir>` | 自動検出 | §2 参照。|
+
+### 引数
+
+- `<theme>` (必須): 自然言語のテーマ文字列。**必ずクォートする**。PowerShell では `"..."`、Bash では `'...'` 推奨。
+
+### 前提
+
+- 環境変数 `TAVILY_API_KEY` が設定されていること (未設定だと即エラー)。`.env.example` 参照。
+- llama.cpp 経由の LLM サーバが起動していること (`docker compose -f docker/compose.yaml up -d`)。
+
+### 基本例 (dry-run)
+
+```bash
+wiki research "GGUF 量子化フォーマット"
+```
+
+期待 stdout:
+
+```
+[RESEARCH] theme: "GGUF 量子化フォーマット"
+[1/3] Generated query: "GGUF format overview"
+[2/3] Generated query: "GGUF vs GGML comparison"
+[3/3] Generated query: "GGUF quantization Q4_K_M performance"
+[TAVILY] "GGUF format overview" -> 5 results
+[TAVILY] "GGUF vs GGML comparison" -> 5 results
+[TAVILY] "GGUF quantization Q4_K_M performance" -> 5 results
+[DEDUP] 15 -> 13 unique results
+
+[DRY RUN] 13 raw page(s) planned (use --apply to write + ingest):
+  /abs/path/raw/research/gguf/ggml-org-introduces-gguf.md  "ggml.org introduces GGUF"
+  /abs/path/raw/research/gguf/huggingface-gguf-spec.md  "HuggingFace GGUF spec"
+  ...
+```
+
+### 応用例 1: 一気通貫で wiki 反映
+
+```bash
+wiki research "GGUF 量子化フォーマット" --apply
+```
+
+期待 stdout (一部):
+
+```
+[APPLIED] 13 raw page(s) written to raw/research/gguf/
+[INGEST] processing 13 raw page(s)...
+  ingest /abs/path/raw/research/gguf/ggml-org-introduces-gguf.md -> 2 wiki page(s)
+  ingest /abs/path/raw/research/gguf/huggingface-gguf-spec.md -> 1 wiki page(s)
+  ...
+[DONE] research complete: 13 raw, 18 wiki page(s)
+```
+
+### 応用例 2: 規模を絞る (試走)
+
+```bash
+wiki research "RoPE scaling" --queries 2 --results-per-query 3
+```
+
+LLM コール 1 回 + Tavily 2 回 + (apply 時) ingest 最大 6 回 で済む。試運用や API レート節約に。
+
+### 応用例 3: 個別 ingest 失敗時の動作
+
+ある raw に対する ingest が失敗するとその時点で `ResearchError` で停止する (既書込み raw は raw/ に残置)。残りを処理したい場合は、失敗した raw を手動で削除/修正してから個別に `wiki ingest <path> --apply` を再実行する。
+
+### 制約・既知事項
+
+- 1 回の research で raw 化されるのは **最大 20 件** (ingest の 20 ページ上限と整合)。
+- raw 書込みは `raw/research/<theme-slug>/` に限定 (パス traversal ガードあり)。既存 raw を上書きする可能性あり (同テーマ再実行時の slug 衝突は `-2`, `-3` 接尾辞で回避)。
+- 個別クエリの Tavily 失敗 (auth 以外) はログ警告のうえスキップして続行する。auth エラーは致命的として全体を停止。
+- raw 保存後の ingest は 1 件ずつ順次実行。並列化していない (LLM サーバ負荷を考慮)。
+
+### 終了コード
+
+| Code | 意味 |
+|---|---|
+| 0 | 成功 (dry-run / apply いずれも) |
+| 1 | エラー (TAVILY_API_KEY 未設定、LLM 失敗、Tavily auth 失敗、ingest 失敗、ファイル書込み失敗等) |
+
+---
+
+## 7. `wiki mcp`
 
 `wiki.ingest` / `wiki.query` / `wiki.lint` を MCP（Model Context Protocol）ツールとして stdio で公開する。Claude Code / OpenCode 等から接続して、Claude 側から直接 wiki を操作させたいときに使う。
 
@@ -326,13 +417,14 @@ stdio サーバとして起動。標準出力には MCP プロトコル（JSON-R
 
 ---
 
-## 7. 環境変数
+## 8. 環境変数
 
 | 変数 | 既定値 | 説明 |
 |---|---|---|
 | `LLAMA_BASE_URL` | `http://localhost:8080/v1` | LLM サーバ（llama.cpp / OpenAI 互換）のベース URL。|
 | `LLAMA_TIMEOUT_MS` | `60000` | 1 リクエストのタイムアウト（ms）。長文 ingest で逼迫するなら増やす。|
-| `WIKI_METRICS_PATH` | （未設定 = no-op） | 観測メトリクスの jsonl 追記先。詳細は §8。|
+| `WIKI_METRICS_PATH` | （未設定 = no-op） | 観測メトリクスの jsonl 追記先。詳細は §9。|
+| `TAVILY_API_KEY` | （未設定 = research 不可） | `wiki research` の Web 検索バックエンド。詳細は §6。|
 
 定義: [src/config/env.ts](config/env.ts)。
 
@@ -353,7 +445,7 @@ LLAMA_BASE_URL=http://localhost:8080/v1 LLAMA_TIMEOUT_MS=180000 \
 
 ---
 
-## 8. 観測性 & Bench
+## 9. 観測性 & Bench
 
 `WIKI_METRICS_PATH` を設定すると、各 LLM 呼出の結果が jsonl で追記される。raw 本文・messages 内容は記録されない（プライバシー考慮）。
 
@@ -392,7 +484,7 @@ op=lint   n=3 ok=3 err=0 err_rate=0.0% p50=1420ms p95=1650ms tok_in/s=298.5 tok_
 
 ---
 
-## 9. 典型ワークフロー
+## 10. 典型ワークフロー
 
 新規記事を取り込んで品質確認・質問するまでの 4 ステップ:
 
@@ -414,7 +506,7 @@ CI に組み込むなら 3 のみで十分。1〜2 は raw 追加時にローカ
 
 ---
 
-## 10. トラブルシューティング
+## 11. トラブルシューティング
 
 | 症状 | 確認ポイント |
 |---|---|
@@ -423,10 +515,12 @@ CI に組み込むなら 3 のみで十分。1〜2 は raw 追加時にローカ
 | MCP 起動後 `rawPath not found` | クライアント側 `cwd` がプロジェクトルートになっていない。絶対パスで `rawPath` を渡すか、`cwd` を固定する。|
 | `lint --strict` が常に失敗する | `wiki/_lint-report.md` の中身を見て、orphaned / unsourced を実際に解消する。|
 | `--top-k` 警告が出る | 整数を渡しているか確認（`--top-k 5` など）。|
+| `research` が `TAVILY_API_KEY is not set` で停止 | `.env` に `TAVILY_API_KEY=tvly-...` を設定し、シェルにロードしてから再実行。|
+| `research` の Tavily 認証エラー (HTTP 401/403) | API キーが正しいか・期限切れでないか確認。Tavily ダッシュボードでキーを再発行。|
 
 ---
 
-## 11. 関連ドキュメント
+## 12. 関連ドキュメント
 
 - [プロジェクト概要・セットアップ](../README.md)
 - [スキーマ仕様](../schema/README.md)

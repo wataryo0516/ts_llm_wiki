@@ -1,0 +1,314 @@
+import fs from "node:fs/promises";
+import { z } from "zod";
+import { loadEnv } from "../config/env.js";
+import { loadSchemas } from "../schema/loader.js";
+import { instrumentChat } from "../obs/instrument.js";
+import { tavilySearch } from "../search/tavily.js";
+import { SearchError, type SearchResult } from "../search/types.js";
+import { defaultRoots, pathSafeJoin, type WikiRoots } from "../wiki/paths.js";
+import { runIngest, type IngestResult } from "./ingest.js";
+import type { Message } from "../llm/types.js";
+
+export const HARD_RAW_LIMIT = 20;
+
+export interface ResearchOptions {
+  theme: string;
+  apply: boolean;
+  queries: number;
+  resultsPerQuery: number;
+  roots?: WikiRoots;
+  schemaDir?: string;
+  date?: string;
+  signal?: AbortSignal;
+}
+
+export interface PlannedRaw {
+  rawPath: string;
+  title: string;
+  url: string;
+  query: string;
+}
+
+export interface ResearchResult {
+  theme: string;
+  themeSlug: string;
+  generatedQueries: string[];
+  searchCounts: Record<string, number>;
+  totalFetched: number;
+  uniqueCount: number;
+  planned: PlannedRaw[];
+  written: string[];
+  ingested: Array<{ rawPath: string; written: string[]; contradictions: string[] }>;
+  schemaHash: string;
+}
+
+export class ResearchError extends Error {
+  constructor(message: string, public readonly cause?: unknown) {
+    super(message);
+    this.name = "ResearchError";
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+
+const QueriesResponseSchema = z.object({
+  queries: z.array(z.string().min(1)).min(1),
+});
+
+function slugify(input: string, max = 60): string {
+  const base = input
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^\w\s-]/g, "")
+    .trim()
+    .replace(/[\s_]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+  return base.slice(0, max);
+}
+
+function slugFromUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.replace(/^www\./, "");
+    const pth = u.pathname.replace(/\/+$/g, "").replace(/\//g, "-");
+    return slugify(`${host}${pth}`);
+  } catch {
+    return "untitled";
+  }
+}
+
+function buildResultSlug(r: SearchResult, used: Set<string>): string {
+  let candidate = slugify(r.title) || slugFromUrl(r.url) || "untitled";
+  if (candidate === "") candidate = "untitled";
+  let final = candidate;
+  let n = 2;
+  while (used.has(final)) {
+    final = `${candidate}-${n++}`;
+  }
+  used.add(final);
+  return final;
+}
+
+function buildRawMd(r: SearchResult, fetchedAt: string): string {
+  const fmLines = [
+    "---",
+    `title: ${JSON.stringify(r.title)}`,
+    `url: ${r.url}`,
+    `query: ${JSON.stringify(r.query)}`,
+    `source: tavily`,
+    `fetched_at: ${fetchedAt}`,
+    `score: ${r.score}`,
+    ...(r.published_date ? [`published_date: ${r.published_date}`] : []),
+    "---",
+    "",
+    `# ${r.title}`,
+    "",
+    `> Source: ${r.url}`,
+    `> Query: ${r.query}`,
+    "",
+    r.content,
+    "",
+  ];
+  return fmLines.join("\n");
+}
+
+function buildAugmentMessages(augmentPrompt: string, system: string, theme: string, n: number): Message[] {
+  return [
+    { role: "system", content: system },
+    {
+      role: "user",
+      content: [
+        "[SYSTEM RESTATEMENT]",
+        augmentPrompt,
+        "",
+        `N = ${n}`,
+        `Theme: ${theme}`,
+        "",
+        "Return only the JSON object, no other text.",
+      ].join("\n"),
+    },
+  ];
+}
+
+function stripJsonFence(text: string): string {
+  const fence = /^```(?:json)?\s*([\s\S]*?)\s*```$/m.exec(text.trim());
+  return fence?.[1] ?? text;
+}
+
+function parseQueries(raw: string, expectedN: number): string[] {
+  let json: unknown;
+  try {
+    json = JSON.parse(stripJsonFence(raw));
+  } catch (err) {
+    throw new ResearchError(`Failed to parse augment LLM response as JSON: ${String(err)}`, err);
+  }
+  const parsed = QueriesResponseSchema.safeParse(json);
+  if (!parsed.success) {
+    throw new ResearchError(`Augment LLM response did not match schema: ${parsed.error.message}`);
+  }
+  const dedup: string[] = [];
+  const seen = new Set<string>();
+  for (const q of parsed.data.queries) {
+    const t = q.trim();
+    const key = t.toLowerCase();
+    if (t === "" || seen.has(key)) continue;
+    seen.add(key);
+    dedup.push(t);
+  }
+  if (dedup.length === 0) {
+    throw new ResearchError("Augment LLM returned no usable queries after dedup");
+  }
+  // 期待数より少なくても進める。多ければ先頭から expectedN 件で切る。
+  return dedup.slice(0, expectedN);
+}
+
+export async function runResearch(opts: ResearchOptions): Promise<ResearchResult> {
+  if (opts.theme.trim() === "") {
+    throw new ResearchError("theme must be non-empty");
+  }
+  if (!Number.isInteger(opts.queries) || opts.queries <= 0) {
+    throw new ResearchError("queries must be a positive integer");
+  }
+  if (!Number.isInteger(opts.resultsPerQuery) || opts.resultsPerQuery <= 0) {
+    throw new ResearchError("resultsPerQuery must be a positive integer");
+  }
+
+  const env = loadEnv();
+  const apiKey = env.TAVILY_API_KEY;
+  if (apiKey === undefined || apiKey.trim() === "") {
+    throw new ResearchError("TAVILY_API_KEY is not set");
+  }
+
+  const roots = opts.roots ?? defaultRoots;
+  const schemas = await loadSchemas(opts.schemaDir);
+
+  // 1. LLM でクエリ生成
+  const messages = buildAugmentMessages(schemas.augment, schemas.system, opts.theme, opts.queries);
+  const llm = await instrumentChat({ op: "research", schemaHash: schemas.hash }, messages);
+  const queries = parseQueries(llm.content, opts.queries);
+
+  // 2. 各クエリで Tavily 検索 (並列)
+  const searchCounts: Record<string, number> = {};
+  const searchPromises = queries.map((q) =>
+    tavilySearch({
+      query: q,
+      apiKey,
+      maxResults: opts.resultsPerQuery,
+      ...(opts.signal !== undefined && { signal: opts.signal }),
+    }).catch((err) => {
+      // 1 クエリの失敗で全体を止めない: 空配列で続行 (上位で件数集計可)
+      if (err instanceof SearchError && err.kind === "auth") {
+        // auth エラーは致命的 — 再 throw して runResearch を失敗させる
+        throw err;
+      }
+      // それ以外はログのみ
+      console.warn(`[research] search failed for query "${q}": ${String(err)}`);
+      return [] as SearchResult[];
+    }),
+  );
+
+  let perQueryResults: SearchResult[][];
+  try {
+    perQueryResults = await Promise.all(searchPromises);
+  } catch (err) {
+    if (err instanceof SearchError) {
+      throw new ResearchError(`Search failed: ${err.message}`, err);
+    }
+    throw err;
+  }
+
+  const allResults: SearchResult[] = [];
+  perQueryResults.forEach((rs, i) => {
+    const q = queries[i];
+    if (q !== undefined) searchCounts[q] = rs.length;
+    allResults.push(...rs);
+  });
+  const totalFetched = allResults.length;
+
+  // 3. URL で重複排除 (score 高い方を残す)
+  const byUrl = new Map<string, SearchResult>();
+  for (const r of allResults) {
+    const existing = byUrl.get(r.url);
+    if (existing === undefined || r.score > existing.score) {
+      byUrl.set(r.url, r);
+    }
+  }
+  // score 降順、安定化のため URL でタイブレーク
+  const unique = Array.from(byUrl.values()).sort(
+    (a, b) => b.score - a.score || a.url.localeCompare(b.url),
+  );
+
+  // 4. ingest 上限 (HARD_RAW_LIMIT) にクランプ
+  const limited = unique.slice(0, HARD_RAW_LIMIT);
+  const uniqueCount = limited.length;
+
+  // 5. raw md 計画作成
+  const themeSlug = slugify(opts.theme) || "research";
+  const themeDir = pathSafeJoin(roots.rawRoot, "research", themeSlug);
+  const usedSlugs = new Set<string>();
+  const planned: PlannedRaw[] = limited.map((r) => {
+    const slug = buildResultSlug(r, usedSlugs);
+    const rawPath = pathSafeJoin(themeDir, `${slug}.md`);
+    return { rawPath, title: r.title, url: r.url, query: r.query };
+  });
+
+  // 6. dry-run なら計画のみ返す
+  if (!opts.apply) {
+    return {
+      theme: opts.theme,
+      themeSlug,
+      generatedQueries: queries,
+      searchCounts,
+      totalFetched,
+      uniqueCount,
+      planned,
+      written: [],
+      ingested: [],
+      schemaHash: schemas.hash,
+    };
+  }
+
+  // 7. raw md 書込み
+  await fs.mkdir(themeDir, { recursive: true });
+  const fetchedAt = new Date().toISOString();
+  const written: string[] = [];
+  for (let i = 0; i < planned.length; i++) {
+    const p = planned[i];
+    const r = limited[i];
+    if (p === undefined || r === undefined) continue;
+    const content = buildRawMd(r, fetchedAt);
+    await fs.writeFile(p.rawPath, content, "utf-8");
+    written.push(p.rawPath);
+  }
+
+  // 8. 各 raw に対し ingest を順次実行
+  const ingested: Array<{ rawPath: string; written: string[]; contradictions: string[] }> = [];
+  for (const w of written) {
+    let r: IngestResult;
+    try {
+      r = await runIngest({
+        rawPath: w,
+        apply: true,
+        roots,
+        ...(opts.schemaDir !== undefined && { schemaDir: opts.schemaDir }),
+        ...(opts.date !== undefined && { date: opts.date }),
+      });
+    } catch (err) {
+      throw new ResearchError(`Ingest failed for ${w}: ${String(err)}`, err);
+    }
+    ingested.push({ rawPath: w, written: r.written, contradictions: r.contradictions });
+  }
+
+  return {
+    theme: opts.theme,
+    themeSlug,
+    generatedQueries: queries,
+    searchCounts,
+    totalFetched,
+    uniqueCount,
+    planned,
+    written,
+    ingested,
+    schemaHash: schemas.hash,
+  };
+}

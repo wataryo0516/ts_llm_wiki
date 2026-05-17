@@ -17,6 +17,7 @@ async function makeSchemaDir(tmpDir: string): Promise<string> {
   await fs.writeFile(path.join(dir, "ingest.md"), "# Ingest\ncontent.", "utf-8");
   await fs.writeFile(path.join(dir, "query.md"), "# Query\ncontent.", "utf-8");
   await fs.writeFile(path.join(dir, "lint.md"), "# Lint\ncontent.", "utf-8");
+  await fs.writeFile(path.join(dir, "augment.md"), "# Augment\ncontent.", "utf-8");
   await fs.writeFile(path.join(templateDir, "entity.md"), "# Entity\ncontent.", "utf-8");
   await fs.writeFile(path.join(templateDir, "concept.md"), "# Concept\ncontent.", "utf-8");
   await fs.writeFile(path.join(templateDir, "synthesis.md"), "# Synthesis\ncontent.", "utf-8");
@@ -30,6 +31,7 @@ describe("loadSchemas — real schema/ directory", () => {
     expect(schemas.ingest.length).toBeGreaterThan(0);
     expect(schemas.query.length).toBeGreaterThan(0);
     expect(schemas.lint.length).toBeGreaterThan(0);
+    expect(schemas.augment.length).toBeGreaterThan(0);
     expect(schemas.templates.entity.length).toBeGreaterThan(0);
     expect(schemas.templates.concept.length).toBeGreaterThan(0);
     expect(schemas.templates.synthesis.length).toBeGreaterThan(0);

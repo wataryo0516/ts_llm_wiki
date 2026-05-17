@@ -13,6 +13,7 @@ export interface SchemaContent {
   readonly ingest: string;
   readonly query: string;
   readonly lint: string;
+  readonly augment: string;
   readonly templates: {
     readonly entity: string;
     readonly concept: string;
@@ -35,6 +36,7 @@ function computeHash(entries: [string, string][]): string {
 
 // Sorted alphabetically — drives both Promise.all and SHA-256 hash input.
 const SCHEMA_FILES = [
+  "augment.md",
   "ingest.md",
   "lint.md",
   "page-templates/concept.md",
@@ -59,13 +61,14 @@ export async function loadSchemas(schemaDir?: string): Promise<Readonly<SchemaCo
   const entries = SCHEMA_FILES.map((f, i) => [f, contents[i]] as [string, string]);
   const hash = computeHash(entries);
 
-  const [ingest, lint, concept, entity, synthesis, query, system] = contents;
+  const [augment, ingest, lint, concept, entity, synthesis, query, system] = contents;
 
   return Object.freeze({
     system,
     ingest,
     query,
     lint,
+    augment,
     templates: Object.freeze({ entity, concept, synthesis }),
     hash,
   });
