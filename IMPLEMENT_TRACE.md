@@ -2,6 +2,18 @@
 
 本ファイルは `ts_llm_wiki` の実装経過を時系列で記録する。`wiki/log.md` と同じ日付プレフィックス規約 `## [YYYY-MM-DD] <op> | <title>` を踏襲する。
 
+## [2026-05-17] phase-10 | Research command (Tavily web search + chained ingest)
+
+- 新規 CLI サブコマンド `wiki research <theme> [--apply] [--queries N] [--results-per-query N] [--schema-dir]` を追加。テーマを LLM (op=`research`) で N 件の検索クエリに拡張 → 各クエリで Tavily Search API を呼ぶ → URL で重複排除し HARD_RAW_LIMIT=20 にクランプ → `raw/research/<theme-slug>/<result-slug>.md` を生成 → `--apply` 時は各 raw を順次 `runIngest({apply:true})` で wiki に反映、という連鎖を 1 コマンドで実行。
+- `src/config/env.ts` に `TAVILY_API_KEY: z.string().min(1).optional()` を追加。`.env.example` にも案内行を追加。
+- `schema/augment.md` を新規追加 (frontmatter + SYSTEM 再記 + 出力契約 `{"queries": [...]}`)。`src/schema/loader.ts` の `SCHEMA_FILES` にアルファベット順位置で `augment.md` を追加し `SchemaContent.augment` を露出。スキーマハッシュは自動で全 op に伝播 (既存ロジックそのまま)。
+- `src/obs/types.ts` の `OpName` ユニオンに `"research"` を追加。`research` 自身も `instrumentChat` 経由で計装され `WIKI_METRICS_PATH` に jsonl 追記される。
+- `src/search/types.ts` (`SearchResult`, `SearchError`) と `src/search/tavily.ts` (`tavilySearch`) を新設。`fetch` ベース、`maxRetries=3` の指数バックオフ、401/403=auth/即時 throw、4xx=client/即時 throw、5xx=server/リトライ、タイムアウト 30s 既定、`fetchFn` 注入でテスタブル。
+- `src/ops/research.ts` に `runResearch(opts)` を実装。`ResearchError` 型、URL 重複排除 (score 高い側を残す)、slug 衝突 `-2/-3` 接尾辞回避、個別クエリの非 auth 失敗は warn ログで続行・全体停止しない設計。raw 書込みは `pathSafeJoin` 経由で `raw/research/<theme-slug>/` 配下に限定。
+- `src/cli.ts` に `research` サブコマンドを追加 (ingest と同等のエラー処理パターン)。dry-run / apply 双方で生成クエリ・Tavily 件数・dedup・ingest 件数を stdout に進捗表示。
+- `src/README.md` を更新。`## 6. wiki research` セクションを新設し、以降の章番号を 1 つずつ繰り下げ (`§8` を参照していた env テーブルも修正)。`TAVILY_API_KEY` 行と TROUBLESHOOTING 2 行を追加。
+- テスト: `test/search/tavily.test.ts` 10 件 (正常応答 / 入力バリデーション / 401・400・500 リトライ / ネットワーク失敗 / parse 失敗)、`test/ops/research.test.ts` 13 件 (入力バリデーション / augment JSON parse / dedup / clamp / dry-run / apply / ingest 失敗伝播 / 部分クエリ失敗続行)。既存 ops モック (`test/ops/{ingest,ingest.golden,lint,query}.test.ts`) に `augment: "# Augment"` 行を追加し SchemaContent interface 拡張に追従。`test/schema/loader.test.ts` の `makeSchemaDir` にも `augment.md` を追加。
+
 ## [2026-05-16] phase-9 | 観測性 + MCP 公開 (qmd 保留)
 
 - `src/llm/types.ts` に `ChatResult` / `ChatUsage` を追加。`src/llm/client.ts` に `chatWithUsage()` を新設し、`response.usage` (OpenAI 互換) から `prompt_tokens` / `completion_tokens` を抽出 (欠落時 null)。既存 `chat()` は `chatWithUsage().content` を返す薄ラッパに置換し後方互換を維持。

@@ -3,6 +3,7 @@ import { Command } from "commander";
 import { runIngest } from "./ops/ingest.js";
 import { runQuery } from "./ops/query.js";
 import { runLint } from "./ops/lint.js";
+import { runResearch } from "./ops/research.js";
 
 export const program = new Command();
 
@@ -101,6 +102,71 @@ program
       process.exit(1);
     }
   });
+
+program
+  .command("research <theme>")
+  .description("Augment a theme with LLM, web-search via Tavily, save results to raw/, and optionally ingest")
+  .option("--apply", "Write raw/ files and chain ingest --apply (default: dry-run)", false)
+  .option("--queries <n>", "Number of LLM-generated search queries", "3")
+  .option("--results-per-query <n>", "Max Tavily results per query", "5")
+  .option("--schema-dir <dir>", "Override schema directory path")
+  .action(
+    async (
+      theme: string,
+      options: { apply: boolean; queries: string; resultsPerQuery: string; schemaDir?: string },
+    ) => {
+      const queries = parseInt(options.queries, 10);
+      const resultsPerQuery = parseInt(options.resultsPerQuery, 10);
+      if (!Number.isFinite(queries) || queries <= 0) {
+        process.stderr.write(`Error: --queries must be a positive integer (got "${options.queries}")\n`);
+        process.exit(1);
+      }
+      if (!Number.isFinite(resultsPerQuery) || resultsPerQuery <= 0) {
+        process.stderr.write(`Error: --results-per-query must be a positive integer (got "${options.resultsPerQuery}")\n`);
+        process.exit(1);
+      }
+      try {
+        process.stdout.write(`[RESEARCH] theme: ${JSON.stringify(theme)}\n`);
+        const result = await runResearch({
+          theme,
+          apply: options.apply,
+          queries,
+          resultsPerQuery,
+          ...(options.schemaDir !== undefined && { schemaDir: options.schemaDir }),
+        });
+
+        result.generatedQueries.forEach((q, i) => {
+          process.stdout.write(`[${i + 1}/${result.generatedQueries.length}] Generated query: ${JSON.stringify(q)}\n`);
+        });
+        for (const [q, n] of Object.entries(result.searchCounts)) {
+          process.stdout.write(`[TAVILY] ${JSON.stringify(q)} -> ${n} results\n`);
+        }
+        process.stdout.write(`[DEDUP] ${result.totalFetched} -> ${result.uniqueCount} unique results\n`);
+
+        if (result.written.length === 0) {
+          process.stdout.write(`\n[DRY RUN] ${result.planned.length} raw page(s) planned (use --apply to write + ingest):\n`);
+          for (const p of result.planned) {
+            process.stdout.write(`  ${p.rawPath}  ${JSON.stringify(p.title)}\n`);
+          }
+        } else {
+          process.stdout.write(`\n[APPLIED] ${result.written.length} raw page(s) written to raw/research/${result.themeSlug}/\n`);
+          process.stdout.write(`[INGEST] processing ${result.ingested.length} raw page(s)...\n`);
+          let totalWiki = 0;
+          for (const ing of result.ingested) {
+            process.stdout.write(`  ingest ${ing.rawPath} -> ${ing.written.length} wiki page(s)\n`);
+            totalWiki += ing.written.length;
+            if (ing.contradictions.length > 0) {
+              process.stderr.write(`    [WARN] ${ing.contradictions.length} contradiction(s) in ${ing.rawPath}\n`);
+            }
+          }
+          process.stdout.write(`[DONE] research complete: ${result.written.length} raw, ${totalWiki} wiki page(s)\n`);
+        }
+      } catch (err) {
+        process.stderr.write(`Error: ${String(err)}\n`);
+        process.exit(1);
+      }
+    },
+  );
 
 program
   .command("lint")

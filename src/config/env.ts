@@ -4,6 +4,7 @@ const EnvSchema = z.object({
   LLAMA_BASE_URL: z.string().url().default("http://localhost:8080/v1"),
   LLAMA_TIMEOUT_MS: z.coerce.number().positive().default(60_000),
   WIKI_METRICS_PATH: z.string().min(1).optional(),
+  TAVILY_API_KEY: z.string().min(1).optional(),
 });
 
 export type Env = z.infer<typeof EnvSchema>;
@@ -13,5 +14,6 @@ export function loadEnv(): Env {
     LLAMA_BASE_URL: process.env["LLAMA_BASE_URL"],
     LLAMA_TIMEOUT_MS: process.env["LLAMA_TIMEOUT_MS"],
     WIKI_METRICS_PATH: process.env["WIKI_METRICS_PATH"],
+    TAVILY_API_KEY: process.env["TAVILY_API_KEY"],
   });
 }
