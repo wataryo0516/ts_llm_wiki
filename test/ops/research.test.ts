@@ -5,12 +5,12 @@ import os from "node:os";
 
 vi.mock("../../src/llm/client.js", () => ({ chatWithUsage: vi.fn() }));
 vi.mock("../../src/schema/loader.js", () => ({ loadSchemas: vi.fn() }));
-vi.mock("../../src/search/tavily.js", () => ({ tavilySearch: vi.fn() }));
+vi.mock("../../src/search/tavily.js", () => ({ tavilySearch: vi.fn(), tavilyExtract: vi.fn() }));
 vi.mock("../../src/ops/ingest.js", () => ({ runIngest: vi.fn() }));
 
 import { chatWithUsage } from "../../src/llm/client.js";
 import { loadSchemas, type SchemaContent } from "../../src/schema/loader.js";
-import { tavilySearch } from "../../src/search/tavily.js";
+import { tavilySearch, tavilyExtract } from "../../src/search/tavily.js";
 import { runIngest } from "../../src/ops/ingest.js";
 import { runResearch, ResearchError, MAX_QUERIES, MAX_RESULTS_PER_QUERY } from "../../src/ops/research.js";
 import { SearchError } from "../../src/search/types.js";
@@ -25,6 +25,7 @@ const mockChatOnce = (s: string): void => {
 
 const mockLoadSchemas = vi.mocked(loadSchemas);
 const mockTavily = vi.mocked(tavilySearch);
+const mockExtract = vi.mocked(tavilyExtract);
 const mockIngest = vi.mocked(runIngest);
 
 const FAKE_SCHEMAS: Readonly<SchemaContent> = Object.freeze({
@@ -58,6 +59,8 @@ beforeEach(async () => {
 
   process.env["TAVILY_API_KEY"] = "tvly-test-key";
   mockLoadSchemas.mockResolvedValue(FAKE_SCHEMAS);
+  // 既存テストでは raw_content 補完を呼ぶが空配列を返すデフォルト挙動にしておく
+  mockExtract.mockResolvedValue([]);
 });
 
 afterEach(async () => {
@@ -321,6 +324,146 @@ describe("runResearch — Unicode slugify (C-5)", () => {
     });
     expect(r.themeSlug).toContain("量子化");
     expect(r.planned[0]?.rawPath).toContain("量子化");
+  });
+});
+
+describe("runResearch — exclude_domains default", () => {
+  it("passes DEFAULT_EXCLUDE_DOMAINS (reddit/quora) to tavilySearch", async () => {
+    mockChatOnce(JSON.stringify({ queries: ["q1"] }));
+    mockTavily.mockResolvedValueOnce([]);
+    await runResearch({ theme: "x", apply: false, queries: 1, resultsPerQuery: 5, roots });
+    const call = mockTavily.mock.calls[0]?.[0];
+    expect(call?.excludeDomains).toEqual(
+      expect.arrayContaining(["reddit.com", "old.reddit.com", "quora.com"]),
+    );
+  });
+});
+
+describe("runResearch — raw_content extract fallback", () => {
+  const RICH = "x".repeat(2000);
+
+  it("calls tavilyExtract for sources with short raw_content and adopts the longer text", async () => {
+    mockChatOnce(JSON.stringify({ queries: ["q1"] }));
+    mockTavily.mockResolvedValueOnce([
+      {
+        title: "short",
+        url: "https://ex.test/short",
+        content: "snippet only",
+        score: 0.9,
+        query: "q1",
+      },
+    ]);
+    mockExtract.mockResolvedValueOnce([{ url: "https://ex.test/short", raw_content: RICH }]);
+    mockIngest.mockResolvedValue({
+      plan: { pages: [], contradictions: [] },
+      written: [],
+      contradictions: [],
+      schemaHash: FAKE_SCHEMAS.hash,
+    });
+
+    const r = await runResearch({
+      theme: "Extract", apply: true, queries: 1, resultsPerQuery: 5, roots,
+    });
+
+    expect(mockExtract).toHaveBeenCalledTimes(1);
+    expect(mockExtract.mock.calls[0]?.[0].urls).toEqual(["https://ex.test/short"]);
+    const text = await fs.readFile(r.written[0]!, "utf-8");
+    expect(text).toContain(RICH);
+    // snippet フォールバック注記は raw_content 採用時には入らない
+    expect(text).not.toContain("本文取得失敗");
+  });
+
+  it("does NOT call tavilyExtract when raw_content is already rich", async () => {
+    mockChatOnce(JSON.stringify({ queries: ["q1"] }));
+    mockTavily.mockResolvedValueOnce([
+      {
+        title: "rich",
+        url: "https://ex.test/rich",
+        content: "snippet",
+        raw_content: RICH,
+        score: 0.9,
+        query: "q1",
+      },
+    ]);
+    await runResearch({ theme: "Rich", apply: false, queries: 1, resultsPerQuery: 5, roots });
+    expect(mockExtract).not.toHaveBeenCalled();
+  });
+
+  it("falls back to snippet (with note) when extract rejects with non-auth error", async () => {
+    mockChatOnce(JSON.stringify({ queries: ["q1"] }));
+    mockTavily.mockResolvedValueOnce([
+      {
+        title: "fb",
+        url: "https://ex.test/fb",
+        content: "snippet body",
+        score: 0.8,
+        query: "q1",
+      },
+    ]);
+    mockExtract.mockRejectedValueOnce(new SearchError("server", "boom"));
+    mockIngest.mockResolvedValue({
+      plan: { pages: [], contradictions: [] },
+      written: [],
+      contradictions: [],
+      schemaHash: FAKE_SCHEMAS.hash,
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const r = await runResearch({
+      theme: "FB", apply: true, queries: 1, resultsPerQuery: 5, roots,
+    });
+
+    const text = await fs.readFile(r.written[0]!, "utf-8");
+    expect(text).toContain("snippet body");
+    expect(text).toContain("> Note: 本文取得失敗 — snippet のみ");
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("uses '空のレスポンス' note when both raw_content and snippet are empty", async () => {
+    mockChatOnce(JSON.stringify({ queries: ["q1"] }));
+    mockTavily.mockResolvedValueOnce([
+      {
+        title: "empty",
+        url: "https://ex.test/empty",
+        content: "   ",
+        score: 0.5,
+        query: "q1",
+      },
+    ]);
+    mockExtract.mockResolvedValueOnce([]);
+    mockIngest.mockResolvedValue({
+      plan: { pages: [], contradictions: [] },
+      written: [],
+      contradictions: [],
+      schemaHash: FAKE_SCHEMAS.hash,
+    });
+
+    const r = await runResearch({
+      theme: "Empty", apply: true, queries: 1, resultsPerQuery: 5, roots,
+    });
+
+    const text = await fs.readFile(r.written[0]!, "utf-8");
+    expect(text).toContain("> Note: 本文取得失敗 — 空のレスポンス");
+    expect(text).not.toContain("snippet のみ");
+  });
+
+  it("throws ResearchError when extract returns auth error", async () => {
+    mockChatOnce(JSON.stringify({ queries: ["q1"] }));
+    mockTavily.mockResolvedValueOnce([
+      {
+        title: "auth",
+        url: "https://ex.test/auth",
+        content: "snippet",
+        score: 0.7,
+        query: "q1",
+      },
+    ]);
+    mockExtract.mockRejectedValueOnce(new SearchError("auth", "401"));
+
+    await expect(
+      runResearch({ theme: "AuthExt", apply: true, queries: 1, resultsPerQuery: 5, roots }),
+    ).rejects.toBeInstanceOf(ResearchError);
   });
 });
 

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { loadEnv } from "../config/env.js";
 import { loadSchemas } from "../schema/loader.js";
 import { instrumentChat } from "../obs/instrument.js";
-import { tavilySearch } from "../search/tavily.js";
+import { tavilySearch, tavilyExtract } from "../search/tavily.js";
 import { SearchError, type SearchResult } from "../search/types.js";
 import { defaultRoots, pathSafeJoin, type WikiRoots } from "../wiki/paths.js";
 import { runIngest, type IngestResult } from "./ingest.js";
@@ -12,6 +12,9 @@ import type { Message } from "../llm/types.js";
 export const HARD_RAW_LIMIT = 20;
 export const MAX_QUERIES = 10;
 export const MAX_RESULTS_PER_QUERY = 20;
+export const MAX_EXTRACT_URLS = 20;
+const MIN_RAW_BYTES = 800;
+const DEFAULT_EXCLUDE_DOMAINS = ["reddit.com", "old.reddit.com", "quora.com"];
 
 export interface ResearchOptions {
   theme: string;
@@ -94,6 +97,19 @@ function buildResultSlug(r: SearchResult, used: Set<string>): string {
 
 function buildRawMd(r: SearchResult, fetchedAt: string): string {
   // 全文字列は JSON.stringify で囲む — 改行や特殊文字を含む外部入力でも frontmatter が壊れない。
+  const hasRaw = typeof r.raw_content === "string" && r.raw_content.trim().length > 0;
+  const hasSnippet = typeof r.content === "string" && r.content.trim().length > 0;
+  let noteLine: string | undefined;
+  let body: string;
+  if (hasRaw) {
+    body = r.raw_content as string;
+  } else if (hasSnippet) {
+    body = r.content;
+    noteLine = "> Note: 本文取得失敗 — snippet のみ";
+  } else {
+    body = "";
+    noteLine = "> Note: 本文取得失敗 — 空のレスポンス";
+  }
   const fmLines = [
     "---",
     `title: ${JSON.stringify(r.title)}`,
@@ -109,8 +125,9 @@ function buildRawMd(r: SearchResult, fetchedAt: string): string {
     "",
     `> Source: ${r.url}`,
     `> Query: ${r.query}`,
+    ...(noteLine ? [noteLine] : []),
     "",
-    r.content,
+    body,
     "",
   ];
   return fmLines.join("\n");
@@ -209,6 +226,7 @@ export async function runResearch(opts: ResearchOptions): Promise<ResearchResult
       query: q,
       apiKey,
       maxResults: opts.resultsPerQuery,
+      excludeDomains: DEFAULT_EXCLUDE_DOMAINS,
       signal: abortCtrl.signal,
     }).catch((err) => {
       // 1 クエリの失敗で全体を止めない: 空配列で続行 (上位で件数集計可)
@@ -257,6 +275,35 @@ export async function runResearch(opts: ResearchOptions): Promise<ResearchResult
   // 4. ingest 上限 (HARD_RAW_LIMIT) にクランプ
   const limited = unique.slice(0, HARD_RAW_LIMIT);
   const uniqueCount = limited.length;
+
+  // 4b. raw_content が不足している URL を /extract で一括補完
+  //     snippet しか取れていないソースを救済し、下流 ingest の事実抽出を厚くする。
+  const needsExtract = limited.filter(
+    (r) => (r.raw_content ?? "").length < MIN_RAW_BYTES,
+  );
+  if (needsExtract.length > 0) {
+    const targets = needsExtract.slice(0, MAX_EXTRACT_URLS);
+    try {
+      const extracted = await tavilyExtract({
+        urls: targets.map((t) => t.url),
+        apiKey,
+        signal: abortCtrl.signal,
+      });
+      const byUrlExtract = new Map(extracted.map((e) => [e.url, e.raw_content]));
+      for (const r of limited) {
+        const ex = byUrlExtract.get(r.url);
+        if (ex !== undefined && ex.length > (r.raw_content ?? "").length) {
+          r.raw_content = ex;
+        }
+      }
+    } catch (err) {
+      if (err instanceof SearchError && err.kind === "auth") {
+        abortCtrl.abort();
+        throw new ResearchError(`Extract auth failed: ${err.message}`, err);
+      }
+      console.warn(`[research] extract fallback failed: ${String(err)} — keeping snippets`);
+    }
+  }
 
   // 5. raw md 計画作成
   const themeSlug = slugify(opts.theme) || "research";
