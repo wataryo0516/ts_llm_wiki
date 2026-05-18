@@ -2,48 +2,12 @@
 
 本ファイルは `ts_llm_wiki` の実装経過を時系列で記録する。`wiki/log.md` と同じ日付プレフィックス規約 `## [YYYY-MM-DD] <op> | <title>` を踏襲する。
 
-## [2026-05-17] phase-10 | Research command (Tavily web search + chained ingest)
-
-- 新規 CLI サブコマンド `wiki research <theme> [--apply] [--queries N] [--results-per-query N] [--schema-dir]` を追加。テーマを LLM (op=`research`) で N 件の検索クエリに拡張 → 各クエリで Tavily Search API を呼ぶ → URL で重複排除し HARD_RAW_LIMIT=20 にクランプ → `raw/research/<theme-slug>/<result-slug>.md` を生成 → `--apply` 時は各 raw を順次 `runIngest({apply:true})` で wiki に反映、という連鎖を 1 コマンドで実行。
-- `src/config/env.ts` に `TAVILY_API_KEY: z.string().min(1).optional()` を追加。`.env.example` にも案内行を追加。
-- `schema/augment.md` を新規追加 (frontmatter + SYSTEM 再記 + 出力契約 `{"queries": [...]}`)。`src/schema/loader.ts` の `SCHEMA_FILES` にアルファベット順位置で `augment.md` を追加し `SchemaContent.augment` を露出。スキーマハッシュは自動で全 op に伝播 (既存ロジックそのまま)。
-- `src/obs/types.ts` の `OpName` ユニオンに `"research"` を追加。`research` 自身も `instrumentChat` 経由で計装され `WIKI_METRICS_PATH` に jsonl 追記される。
-- `src/search/types.ts` (`SearchResult`, `SearchError`) と `src/search/tavily.ts` (`tavilySearch`) を新設。`fetch` ベース、`maxRetries=3` の指数バックオフ、401/403=auth/即時 throw、4xx=client/即時 throw、5xx=server/リトライ、タイムアウト 30s 既定、`fetchFn` 注入でテスタブル。
-- `src/ops/research.ts` に `runResearch(opts)` を実装。`ResearchError` 型、URL 重複排除 (score 高い側を残す)、slug 衝突 `-2/-3` 接尾辞回避、個別クエリの非 auth 失敗は warn ログで続行・全体停止しない設計。raw 書込みは `pathSafeJoin` 経由で `raw/research/<theme-slug>/` 配下に限定。
-- `src/cli.ts` に `research` サブコマンドを追加 (ingest と同等のエラー処理パターン)。dry-run / apply 双方で生成クエリ・Tavily 件数・dedup・ingest 件数を stdout に進捗表示。
-- `src/README.md` を更新。`## 6. wiki research` セクションを新設し、以降の章番号を 1 つずつ繰り下げ (`§8` を参照していた env テーブルも修正)。`TAVILY_API_KEY` 行と TROUBLESHOOTING 2 行を追加。
-- テスト: `test/search/tavily.test.ts` 10 件 (正常応答 / 入力バリデーション / 401・400・500 リトライ / ネットワーク失敗 / parse 失敗)、`test/ops/research.test.ts` 13 件 (入力バリデーション / augment JSON parse / dedup / clamp / dry-run / apply / ingest 失敗伝播 / 部分クエリ失敗続行)。既存 ops モック (`test/ops/{ingest,ingest.golden,lint,query}.test.ts`) に `augment: "# Augment"` 行を追加し SchemaContent interface 拡張に追従。`test/schema/loader.test.ts` の `makeSchemaDir` にも `augment.md` を追加。
-
-## [2026-05-16] phase-9 | 観測性 + MCP 公開 (qmd 保留)
-
-- `src/llm/types.ts` に `ChatResult` / `ChatUsage` を追加。`src/llm/client.ts` に `chatWithUsage()` を新設し、`response.usage` (OpenAI 互換) から `prompt_tokens` / `completion_tokens` を抽出 (欠落時 null)。既存 `chat()` は `chatWithUsage().content` を返す薄ラッパに置換し後方互換を維持。
-- `src/config/env.ts` に `WIKI_METRICS_PATH` (optional) を追加。
-- `src/obs/types.ts` + `src/obs/metrics.ts` を新設。`MetricEvent` (ts/op/model/schema_hash/tokens_in/out/latency_ms/status/error_kind/retries) を jsonl で `fs.appendFile` 追記。env 未設定なら no-op、失敗は `console.warn` で吸収し業務処理を壊さない。raw 本文・messages は記録しない (秘匿性)。
-- `src/ops/ingest.ts` / `src/ops/query.ts` / `src/ops/lint.ts` で `chat` → `chatWithUsage` 切替 + `logMetric` 計装 (成功/失敗双方)。`schemaHash` は `loadSchemas().hash` を使用。既存 ops テストの `vi.mock` を `chatWithUsage` 対応に修正 (string を `ChatResult` shape に自動ラップする adapter で全 call site 無変更)。
-- `scripts/bench.ts` を新設。`--mode jsonl --metrics-path` で既存 jsonl を集計し、op 別に n/ok/err/p50/p95/tokens-per-second を出力。`computeStats()` / `quantile()` / `formatStats()` を分離 export し `test/scripts/bench.test.ts` でユニット (11 件)。`package.json` に `bench` スクリプト追加。
-- `@modelcontextprotocol/sdk ^1.29.0` を `dependencies` に追加。
-- `src/mcp/tools.ts` を新設。3 ツール (`wiki.ingest|query|lint`) の zod 入力スキーマ + JSON Schema (手書き) + ハンドラを `buildToolHandlers({ runIngest?, runQuery?, runLint? })` で DI 可能に構成。`apply` は `z.boolean().default(false)` で暴走防止、description にも明記。ops エラーは `isError:true` の content にマッピング。`test/mcp/tools.test.ts` 13 件で zod default / 引数転送 / エラーマッピング / jsonSchema を検証。
-- `src/mcp/server.ts` を新設。`Server` + `StdioServerTransport` で `tools/list` / `tools/call` を公開。`startMcpServer({ schemaDir?, signal?, transport? })` で AbortSignal による graceful shutdown と transport 差し替え (テスト用) をサポート。`test/mcp/server.test.ts` 3 件は `InMemoryTransport` 経由で SDK `Client` ↔ サーバの往復を検証 (実 stdio 不要)。
-- `src/cli.ts` に `wiki mcp [--schema-dir]` サブコマンドを追加。`@modelcontextprotocol/sdk` は dynamic import で他コマンドの起動時間に影響させない。
-- `README.md` (新規) に MCP 起動・metrics 有効化・bench 使い方を 1 セクション追加 (本コミットには未着手の場合は別途追記予定)。
-- qmd 検索強化 (`src/search/qmd.ts` ほか) は本 phase ではスコープ外。将来 `src/ops/query.ts` の retriever 差替えポイントを抽出して導入する余地を残した。
-- テスト合計: 既存 148 + 新規 9 (metrics) + 11 (bench) + 13 (tools) + 3 (server) + 3 (chatWithUsage) = 187 件グリーン (typecheck 別途確認)。
-
-
 ## [2026-05-09] report | LLM Wiki summary
 
 - Karpathy 公開の [LLM Wiki gist](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) を読解。
 - 本プロジェクト環境(Win11 + RTX4070 / TS / llama.cpp Docker / `unsloth/Qwen3.5-9B-GGUF`)に落とし込んだ報告書を作成。
 - 成果物: [report/llm-wiki-summary.md](report/llm-wiki-summary.md)
 - 次アクション: `docker/compose.yaml` 作成 → モデル取得 → `src/llm/client.ts` 疎通テスト。
-
-## [2026-05-10] phase-2 | LLM server Docker setup
-
-- `docker/compose.yaml`: NVIDIA GPU pass-through, `LLAMA_*` 環境変数、healthcheck 付き。
-- `docker/README.md`: 量子化選定表・セットアップ手順・トラブルシューティング。
-- `.env.example`: `LLAMA_MODEL_FILE`, `LLAMA_PORT`, `LLAMA_CTX_SIZE`, `LLAMA_NGL` を定義。
-- `scripts/check-gpu.ps1`: Docker 内で nvidia-smi を叩いて GPU パススルー確認。
-- `scripts/download-model.ps1`: `huggingface-cli` 経由で GGUF モデルを `models/` に取得。(2026-05-10 fix で `hf` CLI に置換)
 
 ## [2026-05-10] phase-1 | Project base initialization
 
@@ -52,6 +16,14 @@
 - `README.md` にセットアップ手順・worktree 運用・Obsidian 設定を記載。
 - `wiki/`, `raw/`, `models/`, `schema/`, `docker/` のディレクトリ予約(`.gitkeep`)。
 - `src/index.ts`(プレースホルダ) + `test/smoke.test.ts`(疎通テスト) 作成。
+
+## [2026-05-10] phase-2 | LLM server Docker setup
+
+- `docker/compose.yaml`: NVIDIA GPU pass-through, `LLAMA_*` 環境変数、healthcheck 付き。
+- `docker/README.md`: 量子化選定表・セットアップ手順・トラブルシューティング。
+- `.env.example`: `LLAMA_MODEL_FILE`, `LLAMA_PORT`, `LLAMA_CTX_SIZE`, `LLAMA_NGL` を定義。
+- `scripts/check-gpu.ps1`: Docker 内で nvidia-smi を叩いて GPU パススルー確認。
+- `scripts/download-model.ps1`: `huggingface-cli` 経由で GGUF モデルを `models/` に取得。(2026-05-10 fix で `hf` CLI に置換)
 
 ## [2026-05-10] phase-4 | Wiki I/O and write boundary
 
@@ -67,6 +39,16 @@
 - `scripts/download-model.ps1`: Windows PowerShell 5.1 で `Join-Path` の 3 引数呼び出しが `PositionalParameterNotFound` になる不具合を修正(2 段ネストへ変更)。併せて `huggingface_hub` v1.x で削除された `huggingface-cli` を新名 `hf` に置き換え。
 - `docker/README.md`, `PLAN.md`: 上記に合わせ `huggingface-cli` 表記を `hf` CLI に整合(歴史記録 `report/llm-wiki-summary.md` は変更せず)。
 - 検証: PS 5.1 Desktop で `Join-Path` 解決が `...\models` を返すこと、`Get-Command hf` が PATH 解決することを確認。実ダウンロードは未実走(約 5.5 GB のため任意手動)。
+
+## [2026-05-10] fix | docker compose .env interpolation
+
+- 症状: `docker compose -f docker/compose.yaml up` がリポルートからでも `LLAMA_MODEL_FILE is missing a value` で失敗。
+- 原因: Compose v2 は `-f` の compose ファイル所在ディレクトリを project directory と解釈し、`.env` をそこから探す。リポルートの `.env` は無視される。
+- 対策:
+  - `docker/README.md`: Quick Start と Troubleshooting に `--project-directory .` を明示。
+  - `docker/compose.yaml`: `${LLAMA_MODEL_FILE:?...}` のエラーメッセージに具体例とローカルファイル名であることを明記。
+  - `.env.example`: コメントで「ローカルファイル名であって repo ID ではない」を明示。
+- 検証: `docker compose --project-directory . -f docker/compose.yaml config` が `command: -m /models/Qwen3.5-9B-Q4_K_M.gguf` を出力することを確認。
 
 ## [2026-05-12] phase-3 | LLM client and config layer
 
@@ -91,30 +73,12 @@
 - 全 58 テスト通過（llm 統合テスト 1 件は SKIP_LLM 未設定でスキップ）。
 - 発覚事項: `serializePage` (gray-matter/js-yaml) が YYYY-MM-DD 日付値をクォートして出力するため、テストアサーションは `/updated: '?YYYY-MM-DD'?/` の regex マッチで吸収。
 
-## [2026-05-10] fix | docker compose .env interpolation
-
-- 症状: `docker compose -f docker/compose.yaml up` がリポルートからでも `LLAMA_MODEL_FILE is missing a value` で失敗。
-- 原因: Compose v2 は `-f` の compose ファイル所在ディレクトリを project directory と解釈し、`.env` をそこから探す。リポルートの `.env` は無視される。
-- 対策:
-  - `docker/README.md`: Quick Start と Troubleshooting に `--project-directory .` を明示。
-  - `docker/compose.yaml`: `${LLAMA_MODEL_FILE:?...}` のエラーメッセージに具体例とローカルファイル名であることを明記。
-  - `.env.example`: コメントで「ローカルファイル名であって repo ID ではない」を明示。
-- 検証: `docker compose --project-directory . -f docker/compose.yaml config` が `command: -m /models/Qwen3.5-9B-Q4_K_M.gguf` を出力することを確認。
-
 ## [2026-05-15] phase-6 | スキーマ層とプロンプト
 
 - `schema/` 配下に system/ingest/query/lint プロンプトと page-templates を作成。
 - `src/schema/loader.ts`: 7 スキーマファイルを並列読込し SHA-256 ハッシュを生成する不変オブジェクトを返す。
 - `src/schema/contracts.ts`: `IngestPlanSchema` (上限 20 ページ) / `QueryResultSchema` / `LintReportSchema` を zod で定義。
 - テスト 26 件追加、総計 84 件グリーン。
-
-## [2026-05-16] phase-8 | Query と Lint コマンド
-
-- `src/wiki/links.ts`: `extractLinks()` (Obsidian `[[slug]]` / エイリアス / wiki/ プレフィックス対応) / `buildInboundGraph()` (全ページ事前登録、自己リンク除外) / `findOrphaned()` (index・log・_lint-report 除外) / `findUnsourcedSyntheses()` を新規実装。
-- `src/ops/query.ts`: `runQuery()` を export。loadSchemas → listPages → chat → parseQueryResult の E2E。`--file-back` かつ confidence ≥ 0.7 で syntheses/ に保存 → rebuildIndex → appendLog。`QueryError` で JSON/zod 失敗を区別。
-- `src/ops/lint.ts`: `runLint()` を export。構造解析 (links.ts) で orphaned/unsourced を確定 → LLM で missing_concepts/contradictions を取得 → 統合 → `_lint-report.md` に書込み。`--strict` 時は issues > 0 で exit(1)。`LintError` で失敗種別を区別。
-- `src/cli.ts`: `wiki query <question> [--file-back] [--top-k] [--schema-dir]` と `wiki lint [--strict] [--schema-dir]` を Phase 8 スタブから完全実装に置換。
-- テスト 41 件追加 (links 18 件 + query 12 件 + lint 11 件)、総計 148 件グリーン。型チェック (src + test) エラーなし。
 
 ## [2026-05-16] phase-7 | Ingest パイプライン (MVP)
 
@@ -125,3 +89,57 @@
 - 依存追加: `commander ^12.0.0` (prod)。`package.json` に `bin` フィールドと `wiki` スクリプト追加。
 - テスト 23 件追加 (unit 15 件 + golden snapshot 5 件 = ingest.test.ts/ingest.golden.test.ts)、総計 107 件グリーン。
 - コードレビュー指摘を反映: `pathSafeJoin` でパストラバーサル多層防御 (W-1)、ENOENT 以外のバックアップ失敗を例外化 (W-3)、index.md をロールバック対象に追加 (C-2)、bin/wiki.mjs のシグナル・エラーハンドリング追加 (C-1)。
+
+## [2026-05-16] phase-8 | Query と Lint コマンド
+
+- `src/wiki/links.ts`: `extractLinks()` (Obsidian `[[slug]]` / エイリアス / wiki/ プレフィックス対応) / `buildInboundGraph()` (全ページ事前登録、自己リンク除外) / `findOrphaned()` (index・log・_lint-report 除外) / `findUnsourcedSyntheses()` を新規実装。
+- `src/ops/query.ts`: `runQuery()` を export。loadSchemas → listPages → chat → parseQueryResult の E2E。`--file-back` かつ confidence ≥ 0.7 で syntheses/ に保存 → rebuildIndex → appendLog。`QueryError` で JSON/zod 失敗を区別。
+- `src/ops/lint.ts`: `runLint()` を export。構造解析 (links.ts) で orphaned/unsourced を確定 → LLM で missing_concepts/contradictions を取得 → 統合 → `_lint-report.md` に書込み。`--strict` 時は issues > 0 で exit(1)。`LintError` で失敗種別を区別。
+- `src/cli.ts`: `wiki query <question> [--file-back] [--top-k] [--schema-dir]` と `wiki lint [--strict] [--schema-dir]` を Phase 8 スタブから完全実装に置換。
+- テスト 41 件追加 (links 18 件 + query 12 件 + lint 11 件)、総計 148 件グリーン。型チェック (src + test) エラーなし。
+
+## [2026-05-16] phase-9 | 観測性 + MCP 公開 (qmd 保留)
+
+- `src/llm/types.ts` に `ChatResult` / `ChatUsage` を追加。`src/llm/client.ts` に `chatWithUsage()` を新設し、`response.usage` (OpenAI 互換) から `prompt_tokens` / `completion_tokens` を抽出 (欠落時 null)。既存 `chat()` は `chatWithUsage().content` を返す薄ラッパに置換し後方互換を維持。
+- `src/config/env.ts` に `WIKI_METRICS_PATH` (optional) を追加。
+- `src/obs/types.ts` + `src/obs/metrics.ts` を新設。`MetricEvent` (ts/op/model/schema_hash/tokens_in/out/latency_ms/status/error_kind/retries) を jsonl で `fs.appendFile` 追記。env 未設定なら no-op、失敗は `console.warn` で吸収し業務処理を壊さない。raw 本文・messages は記録しない (秘匿性)。
+- `src/ops/ingest.ts` / `src/ops/query.ts` / `src/ops/lint.ts` で `chat` → `chatWithUsage` 切替 + `logMetric` 計装 (成功/失敗双方)。`schemaHash` は `loadSchemas().hash` を使用。既存 ops テストの `vi.mock` を `chatWithUsage` 対応に修正 (string を `ChatResult` shape に自動ラップする adapter で全 call site 無変更)。
+- `scripts/bench.ts` を新設。`--mode jsonl --metrics-path` で既存 jsonl を集計し、op 別に n/ok/err/p50/p95/tokens-per-second を出力。`computeStats()` / `quantile()` / `formatStats()` を分離 export し `test/scripts/bench.test.ts` でユニット (11 件)。`package.json` に `bench` スクリプト追加。
+- `@modelcontextprotocol/sdk ^1.29.0` を `dependencies` に追加。
+- `src/mcp/tools.ts` を新設。3 ツール (`wiki.ingest|query|lint`) の zod 入力スキーマ + JSON Schema (手書き) + ハンドラを `buildToolHandlers({ runIngest?, runQuery?, runLint? })` で DI 可能に構成。`apply` は `z.boolean().default(false)` で暴走防止、description にも明記。ops エラーは `isError:true` の content にマッピング。`test/mcp/tools.test.ts` 13 件で zod default / 引数転送 / エラーマッピング / jsonSchema を検証。
+- `src/mcp/server.ts` を新設。`Server` + `StdioServerTransport` で `tools/list` / `tools/call` を公開。`startMcpServer({ schemaDir?, signal?, transport? })` で AbortSignal による graceful shutdown と transport 差し替え (テスト用) をサポート。`test/mcp/server.test.ts` 3 件は `InMemoryTransport` 経由で SDK `Client` ↔ サーバの往復を検証 (実 stdio 不要)。
+- `src/cli.ts` に `wiki mcp [--schema-dir]` サブコマンドを追加。`@modelcontextprotocol/sdk` は dynamic import で他コマンドの起動時間に影響させない。
+- `README.md` (新規) に MCP 起動・metrics 有効化・bench 使い方を 1 セクション追加 (本コミットには未着手の場合は別途追記予定)。
+- qmd 検索強化 (`src/search/qmd.ts` ほか) は本 phase ではスコープ外。将来 `src/ops/query.ts` の retriever 差替えポイントを抽出して導入する余地を残した。
+- テスト合計: 既存 148 + 新規 9 (metrics) + 11 (bench) + 13 (tools) + 3 (server) + 3 (chatWithUsage) = 187 件グリーン (typecheck 別途確認)。
+
+## [2026-05-17] phase-10 | Research command (Tavily web search + chained ingest)
+
+- 新規 CLI サブコマンド `wiki research <theme> [--apply] [--queries N] [--results-per-query N] [--schema-dir]` を追加。テーマを LLM (op=`research`) で N 件の検索クエリに拡張 → 各クエリで Tavily Search API を呼ぶ → URL で重複排除し HARD_RAW_LIMIT=20 にクランプ → `raw/research/<theme-slug>/<result-slug>.md` を生成 → `--apply` 時は各 raw を順次 `runIngest({apply:true})` で wiki に反映、という連鎖を 1 コマンドで実行。
+- `src/config/env.ts` に `TAVILY_API_KEY: z.string().min(1).optional()` を追加。`.env.example` にも案内行を追加。
+- `schema/augment.md` を新規追加 (frontmatter + SYSTEM 再記 + 出力契約 `{"queries": [...]}`)。`src/schema/loader.ts` の `SCHEMA_FILES` にアルファベット順位置で `augment.md` を追加し `SchemaContent.augment` を露出。スキーマハッシュは自動で全 op に伝播 (既存ロジックそのまま)。
+- `src/obs/types.ts` の `OpName` ユニオンに `"research"` を追加。`research` 自身も `instrumentChat` 経由で計装され `WIKI_METRICS_PATH` に jsonl 追記される。
+- `src/search/types.ts` (`SearchResult`, `SearchError`) と `src/search/tavily.ts` (`tavilySearch`) を新設。`fetch` ベース、`maxRetries=3` の指数バックオフ、401/403=auth/即時 throw、4xx=client/即時 throw、5xx=server/リトライ、タイムアウト 30s 既定、`fetchFn` 注入でテスタブル。
+- `src/ops/research.ts` に `runResearch(opts)` を実装。`ResearchError` 型、URL 重複排除 (score 高い側を残す)、slug 衝突 `-2/-3` 接尾辞回避、個別クエリの非 auth 失敗は warn ログで続行・全体停止しない設計。raw 書込みは `pathSafeJoin` 経由で `raw/research/<theme-slug>/` 配下に限定。
+- `src/cli.ts` に `research` サブコマンドを追加 (ingest と同等のエラー処理パターン)。dry-run / apply 双方で生成クエリ・Tavily 件数・dedup・ingest 件数を stdout に進捗表示。
+- `src/README.md` を更新。`## 6. wiki research` セクションを新設し、以降の章番号を 1 つずつ繰り下げ (`§8` を参照していた env テーブルも修正)。`TAVILY_API_KEY` 行と TROUBLESHOOTING 2 行を追加。
+- テスト: `test/search/tavily.test.ts` 10 件 (正常応答 / 入力バリデーション / 401・400・500 リトライ / ネットワーク失敗 / parse 失敗)、`test/ops/research.test.ts` 13 件 (入力バリデーション / augment JSON parse / dedup / clamp / dry-run / apply / ingest 失敗伝播 / 部分クエリ失敗続行)。既存 ops モック (`test/ops/{ingest,ingest.golden,lint,query}.test.ts`) に `augment: "# Augment"` 行を追加し SchemaContent interface 拡張に追従。`test/schema/loader.test.ts` の `makeSchemaDir` にも `augment.md` を追加。
+
+## [2026-05-18] phase-10 | Research raw content quality fix (Tavily raw_content + /extract)
+
+- 症状: `raw/research/qwen35のアーキテクチャ/` 配下 12 本のうち、reddit 系は本文 1 行で切断、note は 1.5 行、Hugging Face はリンク列のみで本文ゼロ、と低品質 raw が大量発生し下流 ingest が事実抽出に必要な材料を欠いていた。
+- 原因: `src/search/tavily.ts:84` の `search_depth: "basic"` と `:87` の `include_raw_content: false` で本文取得を抑制していたため、Tavily が snippet (数百字) のみを返却。`src/ops/research.ts:113` の `buildRawMd` がそれを加工せず raw md に埋込。
+- `src/search/types.ts`: `SearchResult.raw_content?: string` を追加 (snippet と分離保持)。
+- `src/search/tavily.ts`:
+  - `tavilySearch` の body を `include_raw_content: "markdown"` に変更。`TavilySearchOptions.excludeDomains?: string[]` を追加 (指定時のみ `exclude_domains` を body に展開)。`parseResults` で `r.raw_content` を `SearchResult.raw_content` に拾う。
+  - 新規エクスポート `tavilyExtract` / `TavilyExtractOptions` / `TavilyExtractItem` を追加。`POST https://api.tavily.com/extract` でフォーマット既定 `markdown`、空 urls は `SearchError("client")`。エラー分類 (auth/client/server/network/parse) と指数バックオフは `tavilySearch` と同等。
+  - `api_key` を body から外し `Authorization: Bearer <key>` ヘッダに変更 (5xx 応答 text を `console.warn` でログ出力する経路があり、body 同梱では鍵漏洩のリスクがあったため、`tavilySearch`/`tavilyExtract` 両関数で対応)。
+- `src/ops/research.ts`:
+  - 定数追加: `MAX_EXTRACT_URLS=20`, `MIN_RAW_BYTES=800`, `DEFAULT_EXCLUDE_DOMAINS=["reddit.com","old.reddit.com","quora.com"]`。
+  - `tavilySearch` 呼び出しに `excludeDomains: DEFAULT_EXCLUDE_DOMAINS` を渡し、本文取れないノイズ源を検索段で除外。
+  - URL dedup + `HARD_RAW_LIMIT` クランプ後、`raw_content` が `MIN_RAW_BYTES` 未満の URL を `tavilyExtract` で一括補完。auth エラーは `ResearchError` で全体停止、その他は `console.warn` で snippet 続行 (ソースを捨てない)。
+  - `buildRawMd` を 3 分岐に整理: (1) raw_content 充実 → そのまま使用・Note なし、(2) snippet あり → snippet + `> Note: 本文取得失敗 — snippet のみ`、(3) 両方空 → 空本文 + `> Note: 本文取得失敗 — 空のレスポンス` (奇形 md 回避)。frontmatter キーは無変更で後方互換。
+- テスト: `test/search/tavily.test.ts` の既存 assert を Authorization ヘッダ + `include_raw_content="markdown"` の検証に更新。`test/ops/research.test.ts` に 6 件追加 (DEFAULT_EXCLUDE_DOMAINS の引き渡し / extract 呼び出しと本文差替 / rich なら extract を呼ばない / non-auth 失敗時の snippet フォールバック + Note 行 / auth エラーの ResearchError 化 / 両方空時の "空のレスポンス" Note 文言)。research 24 + tavily 11 = 35 件単体グリーン、全 222 件 (1 skip) グリーン。
+- 想定リスク: `/extract` API のクレジット追加コスト (1 research 実行あたり最大 20 件)、raw_content 拡大による下流 ingest の LLM トークン消費増。`include_raw_content` 自体は basic search クレジット内で増分なし。
+- スコープ外: 環境変数 `RESEARCH_EXCLUDE_DOMAINS` / `RESEARCH_MAX_EXTRACT_URLS` / `RESEARCH_MIN_RAW_BYTES` での運用ツマミ化は今回見送り (定数で固定、運用ログ蓄積後に再検討)。`search_depth: "advanced"` への格上げも見送り (コスト 2 倍、本対策で十分カバー可能と判断)。`augment.md` のクエリ生成プロンプト改善も別 PR とする。
+- レビュー指摘 (S-2 abortCtrl 共有 / S-3 MAX_EXTRACT_URLS 切り捨て観測性 / N-1 mutate 慣習) は将来の並列化や運用知見の蓄積後に着手。現状コードでは未発火経路のため許容。
