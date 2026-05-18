@@ -31,11 +31,14 @@ describe("tavilySearch — successful response", () => {
     expect(fetchFn).toHaveBeenCalledOnce();
     const [url, init] = fetchFn.mock.calls[0]!;
     expect(url).toBe("https://api.tavily.com/search");
+    const headers = (init as RequestInit).headers as Record<string, string>;
+    expect(headers.Authorization).toBe("Bearer tvly-test");
     const reqBody = JSON.parse((init as RequestInit).body as string);
-    expect(reqBody.api_key).toBe("tvly-test");
+    expect(reqBody.api_key).toBeUndefined();
     expect(reqBody.query).toBe("qwen3 quantization");
     expect(reqBody.max_results).toBe(5);
     expect(reqBody.search_depth).toBe("basic");
+    expect(reqBody.include_raw_content).toBe("markdown");
 
     expect(results).toHaveLength(2);
     expect(results[0]?.query).toBe("qwen3 quantization");
