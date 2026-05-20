@@ -110,10 +110,11 @@ program
   .option("--queries <n>", "Number of LLM-generated search queries", "3")
   .option("--results-per-query <n>", "Max Tavily results per query", "5")
   .option("--schema-dir <dir>", "Override schema directory path")
+  .option("--continue-on-ingest-error", "Skip and report individual ingest failures instead of aborting", false)
   .action(
     async (
       theme: string,
-      options: { apply: boolean; queries: string; resultsPerQuery: string; schemaDir?: string },
+      options: { apply: boolean; queries: string; resultsPerQuery: string; schemaDir?: string; continueOnIngestError: boolean },
     ) => {
       const queries = parseInt(options.queries, 10);
       const resultsPerQuery = parseInt(options.resultsPerQuery, 10);
@@ -133,6 +134,7 @@ program
           queries,
           resultsPerQuery,
           ...(options.schemaDir !== undefined && { schemaDir: options.schemaDir }),
+          continueOnIngestError: options.continueOnIngestError,
         });
 
         result.generatedQueries.forEach((q, i) => {
@@ -157,6 +159,12 @@ program
             totalWiki += ing.written.length;
             if (ing.contradictions.length > 0) {
               process.stderr.write(`    [WARN] ${ing.contradictions.length} contradiction(s) in ${ing.rawPath}\n`);
+            }
+          }
+          if (result.ingestErrors.length > 0) {
+            process.stderr.write(`\n[INGEST FAIL] ${result.ingestErrors.length} raw(s) failed to ingest:\n`);
+            for (const e of result.ingestErrors) {
+              process.stderr.write(`  ${e.rawPath}\n    ${e.message.slice(0, 200)}\n`);
             }
           }
           process.stdout.write(`[DONE] research complete: ${result.written.length} raw, ${totalWiki} wiki page(s)\n`);

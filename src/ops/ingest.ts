@@ -94,9 +94,12 @@ export async function runIngest(opts: IngestOptions): Promise<IngestResult> {
   ];
 
   // 5. LLM 呼び出し (計装)
+  // disableThinking: Qwen3.5 thinking モデルの reasoning が出力枠を使い切って
+  // 空 content を返す事象を防ぐため、ingest 経路では thinking を抑止する。
   const { content: llmResponse } = await instrumentChat(
     { op: "ingest", schemaHash: schemas.hash },
     messages,
+    { disableThinking: true },
   );
 
   // 6. プランパース・バリデーション

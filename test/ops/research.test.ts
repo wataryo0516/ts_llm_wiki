@@ -233,6 +233,41 @@ describe("runResearch — apply mode", () => {
       runResearch({ theme: "Fail", apply: true, queries: 1, resultsPerQuery: 5, roots }),
     ).rejects.toBeInstanceOf(ResearchError);
   });
+
+  it("continueOnIngestError=true records per-raw failures and completes overall", async () => {
+    mockChatOnce(JSON.stringify({ queries: ["q1"] }));
+    mockTavily.mockResolvedValueOnce(makeResults(3, "q1"));
+    // 3 件中 2 件目だけ失敗。残りは成功して全体は完了する想定。
+    mockIngest
+      .mockResolvedValueOnce({
+        plan: { pages: [], contradictions: [] },
+        written: ["wiki/entities/a.md"],
+        contradictions: [],
+        schemaHash: FAKE_SCHEMAS.hash,
+      })
+      .mockRejectedValueOnce(new Error("LLM empty response"))
+      .mockResolvedValueOnce({
+        plan: { pages: [], contradictions: [] },
+        written: ["wiki/entities/c.md"],
+        contradictions: [],
+        schemaHash: FAKE_SCHEMAS.hash,
+      });
+
+    const r = await runResearch({
+      theme: "Continue",
+      apply: true,
+      queries: 1,
+      resultsPerQuery: 5,
+      roots,
+      continueOnIngestError: true,
+    });
+
+    expect(r.written).toHaveLength(3);
+    expect(r.ingested).toHaveLength(2);
+    expect(r.ingestErrors).toHaveLength(1);
+    expect(r.ingestErrors[0]?.message).toContain("LLM empty response");
+    expect(mockIngest).toHaveBeenCalledTimes(3);
+  });
 });
 
 describe("runResearch — query failure handling", () => {

@@ -143,3 +143,30 @@
 - 想定リスク: `/extract` API のクレジット追加コスト (1 research 実行あたり最大 20 件)、raw_content 拡大による下流 ingest の LLM トークン消費増。`include_raw_content` 自体は basic search クレジット内で増分なし。
 - スコープ外: 環境変数 `RESEARCH_EXCLUDE_DOMAINS` / `RESEARCH_MAX_EXTRACT_URLS` / `RESEARCH_MIN_RAW_BYTES` での運用ツマミ化は今回見送り (定数で固定、運用ログ蓄積後に再検討)。`search_depth: "advanced"` への格上げも見送り (コスト 2 倍、本対策で十分カバー可能と判断)。`augment.md` のクエリ生成プロンプト改善も別 PR とする。
 - レビュー指摘 (S-2 abortCtrl 共有 / S-3 MAX_EXTRACT_URLS 切り捨て観測性 / N-1 mutate 慣習) は将来の並列化や運用知見の蓄積後に着手。現状コードでは未発火経路のため許容。
+
+## [2026-05-20] phase-11 | Ingest 空コンテンツ＋JSON 不正出力の根本対策 (P1+P2+P3a+P4)
+
+- 症状: `research --apply` 中 `LlmError: Empty content in LLM response` で 1 件失敗→全体停止。 既存レポート `ERROR_REPORT_EMPTY_RES.md` は「prompt が ctx を埋めた」と推定していた。
+- 検証 (read-only): 失敗 raw を `/tokenize` で実測 → 2,855 tokens、chat-template 適用後 `prompt_tokens=3,984` (ctx 8,192 の 49%)。仮説否定。再現実験で `finish_reason=length` × `completion_tokens=4,208` × `reasoning_content` 4,149 字を観測。真因は **Qwen3.5 が thinking モデルで `<think>...</think>` 生成が出力枠を食い潰し `message.content=""` を返すこと**。`ERROR_REPORT_EMPTY_RES.md` に「Addendum (2026-05-20)」を追記し原因再診断を保存。
+- P1: thinking 無効化と診断強化
+  - `src/llm/types.ts`: `ChatOptions.disableThinking?: boolean` を追加。
+  - `src/llm/client.ts`: `disableThinking===true` のとき `fullBody` に `chat_template_kwargs: { enable_thinking: false }` を条件付き付与 (query/research 経路は既定 false で thinking 維持・後方互換)。`content` が null/空のとき `finish_reason` / `usage.prompt_tokens` / `usage.completion_tokens` / `reasoning_content` 長を `LlmError("parse")` メッセージに含めるよう拡張、kind は据え置き。
+  - `src/ops/ingest.ts`: `instrumentChat` 呼び出しに `{ disableThinking: true }` を渡す。
+- P2: コンテキスト窓拡大
+  - `.env` の `LLAMA_CTX_SIZE` を 8192 → 16384 に変更し `docker compose ... up -d --force-recreate llama-server` で反映。VRAM 16GB / Q4_K_M 9B + ctx 16K で総使用 ~8GB に収まることを確認。`/props` で `n_ctx=16384` を確認。
+- P3a: JSON 出力の救済パーサ (P3b の temperature=0.3 上書きは E2E 検証で逆効果と判明し撤回)
+  - `src/ops/ingest-plan.ts`: `repairJsonControlChars` を export 追加。文字列リテラル内の生 `\n` / `\r` / `\t` をエスケープ済み形に置換し、加えて `\X` (X が `"\\/bfnrtu` 以外) を `\\X` に二重化することで markdown 風バックスラッシュエスケープ (`\_OCR`, `\.`, `\#` 等) を救済。`parseIngestPlan` は素の `JSON.parse` で失敗時に repair 後を試行 (後方互換、通常経路の追加コストなし)。
+  - P3b 試行記録: `temperature=0.3` を ingest 経路に適用 → 成功率が 50% → 10% へ悪化。Qwen3.5 は temp=1.0 学習で低温では markdown エスケープ癖が顕在化したため即時リバート。サンプリング既定値は据え置き。
+- P4: オーケストレーション層の継続オプション
+  - `src/ops/research.ts`: `ResearchOptions.continueOnIngestError?: boolean` と `ResearchResult.ingestErrors: Array<{rawPath,message}>` を追加。ingest ループの catch で true 時は記録して continue、false (既定) は従来通り `ResearchError` で stop。
+  - `src/cli.ts`: `research` コマンドに `--continue-on-ingest-error` フラグ追加。失敗一覧を `[INGEST FAIL]` ブロックで stderr にサマリ表示。
+- E2E 検証 (`scripts/verify-p1.ts` 新設、`runIngest` を直接 10 連 dry-run 呼び出し):
+  - 改修前 (推定): empty content 多発で実質 0%。
+  - P1 単独 (ctx 8192): empty content 0/10 ✅、別問題「raw 制御文字 JSON 不正」7 件で 30% 成功。
+  - P1+P2 (ctx 16384): empty content 0/10 ✅、同問題 5 件で 50% 成功。
+  - P1+P2+P3a+P3b (temp 0.3): empty content 0/10 ✅、温度低下で不正エスケープ 9 件発生し **10% に悪化** → P3b リバート。
+  - **P1+P2+P3a 拡張 (最終): empty content 0/10 ✅、80% 成功**。残 2 件は (a) repair 後も別系統で parse 失敗 (低頻度) (b) `contradictions[]` 型違反の zod validation 失敗 (LLM 出力品質問題、parser 範囲外)。
+  - P4 を組み合わせることでオーケストレーション層では 1 件失敗が全体停止を引き起こさず、実質 100% に近い完走率を達成可能。
+- テスト: `test/llm/client.test.ts` +3 件 (disableThinking 有効時/未指定時、空 content 時の diagnostic 情報)。`test/ops/ingest-plan.test.ts` 新規 +11 件 (raw 制御文字 repair / 不正エスケープ repair / 救済経路の parseIngestPlan)。`test/ops/research.test.ts` +1 件 (continueOnIngestError=true での部分失敗集計)。全 237 件 pass / 1 skip (既存 integration、環境依存)。
+- 想定リスク: (1) `chat_template_kwargs` は llama.cpp の OpenAI 互換実装が解釈する独自フィールドで、他バックエンド (本物 OpenAI 等) では無視されるか拒否される可能性がある。本プロジェクトは llama.cpp 専用なので問題なし。(2) repair の `inString` 追跡は素朴な状態機械で、JSON 構造の `\"` を quote 切替と誤判定しないようバックスラッシュ後の 1 文字を一括消費する設計だが、もし LLM が単独 `\` を末尾に残した場合は通過させ JSON.parse 失敗で従来通りエラー化される (安全側)。(3) `continueOnIngestError=true` で全件失敗しても exit 0 を返す。本オプションは「部分成功でも研究結果を捨てない」目的なので意図通りだが、CI 等で fail にしたい用途は別途 exit code 設計が必要。
+- スコープ外: schema 違反 (`contradictions` を object 配列で返すケース) への zod 救済、`presence_penalty` 調整、E2E でキャプチャされた未識別の parse 失敗パターン (低頻度)、`scripts/verify-p1.ts` の CI 化、`ERROR_REPORT_EMPTY_RES.md` 原本の書き換え (Addendum 追記のみで履歴保全)。
