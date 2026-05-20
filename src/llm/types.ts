@@ -13,6 +13,7 @@ export interface ChatOptions {
   repetition_penalty?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
+  disableThinking?: boolean;
 }
 
 export interface ChatUsage {

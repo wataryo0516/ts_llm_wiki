@@ -129,3 +129,69 @@ $env:LLAMA_CTX_SIZE; $env:LLAMA_TIMEOUT_MS
    成功すれば仮説確定＋対策有効。
 3. 再度 `research "QWEN3.5の技術的特徴" --apply` を流し、全 raw が ingest 成功することを確認。
 4. （対策3 実装後）`schema/ingest.md` を意図的に肥大化したケース or わざと ctx を 4096 に下げたケースで `finish_reason="length"` がエラーメッセージに含まれることを確認。
+
+---
+
+## Addendum (2026-05-20): 実測検証による原因再診断
+
+> 上記レポート §2 の「prompt 側コンテキスト溢れ」仮説を、稼働中の llama.cpp サーバへ直接 read-only リクエストして実測検証した。**主仮説は誤りで、真因は thinking モデルの reasoning 出力が completion 枠を食い潰すこと**であった。本セクションが上記診断を上書きする。
+
+### A.1 実測サマリ
+| 項目 | レポート §2 想定 | 実測 |
+|---|---|---|
+| failed raw の tokens | 5,000–8,000 と推定 | **2,855**（llama.cpp `/tokenize`） |
+| chat-template 適用後 `prompt_tokens` | ctx 近傍まで膨張と推定 | **3,984**（ctx 8,192 の 49 %） |
+| `completion_tokens` | 0 と推定 | **4,208**（ctx 8,192 を完全消費） |
+| `finish_reason` | (未確認、length と推定) | **length** |
+| `reasoning_content` フィールド | (未言及) | **存在し、4,149 字の thinking を含む試行あり** |
+| 既存 wiki ページの寄与 | 大と想定 | **2 ファイル 203 B、寄与無視可** |
+| `chat_format` / `reasoning_in_content` | (未言及) | `Content-only` / **`false`** |
+
+### A.2 真因
+- モデル `Qwen3.5-9B-Q4_K_M.gguf` は **thinking モデル**で、デフォルトで `<think>...</think>` reasoning を生成する。
+- 出力枠 = `ctx_size − prompt_tokens` = 8192 − 3984 = **4,208 tokens**。reasoning だけでこれを使い切ると `finish_reason="length"` で打ち切られ、`message.content` は空のまま終わる。
+- サーバ `/props` で `reasoning_in_content: false`、`chat_format: "Content-only"` のため reasoning は別フィールド `reasoning_content` に格納され、`content` 側には漏れない。
+- `temperature=1.0` + `presence_penalty=1.5` の確率的サンプリングにより、同一入力でも reasoning 長が大きく揺れる:
+  - 試行 A: `content=""` / `reasoning_content` 4,000+ 字 → **エラー再現**
+  - 試行 B: `content` に約 12,000 字の正常な JSON ingest plan / `reasoning_content` 4,149 字 → 成功
+- ネット失敗・5xx・HTTP エラーは検出されず、`LlmError("parse")` 経路は確定。
+
+### A.3 §2 仮説との差分
+| 観点 | 元レポート | 再診断 |
+|---|---|---|
+| 直接トリガー | prompt が ctx を埋める | **completion 枠を reasoning が使い切る** |
+| 主たる対策 | `LLAMA_CTX_SIZE=16384` への拡大 | **`chat_template_kwargs: { enable_thinking: false }` で thinking 無効化**。ctx 拡大は補助的緩和策 |
+| `max_tokens` 明示 | 推奨（P2） | **逆効果になり得る**。reasoning 枠を更に圧迫し empty-content 確率を上げる |
+| 失敗の再現性 | 入力長依存（決定論的） | **確率的**。同一入力で成功／失敗が混在 |
+
+### A.4 推奨対策（再構成、優先度順）
+**P1（即効・根本対処）**
+1. ingest 呼び出しで **thinking を無効化** — [src/llm/client.ts:64-74](src/llm/client.ts) の `fullBody` に `chat_template_kwargs: { enable_thinking: false }` を追加。`ChatOptions` に `disableThinking?: boolean` を追加し、[src/ops/ingest.ts:97-100](src/ops/ingest.ts) から指定すれば ingest 経路だけに限定可能。
+2. **空コンテンツ時の診断情報を強化** — [src/llm/client.ts:86-89](src/llm/client.ts) で `finish_reason` / `usage.prompt_tokens` / `usage.completion_tokens` / `reasoning_content` の長さをエラーメッセージに含める。「length × reasoning だけ埋まった」「stop × 0 tokens（モデル異常）」「length × prompt 溢れ」を切り分け可能にする。
+
+**P2（推奨）**
+3. `.env` の `LLAMA_CTX_SIZE` を 16384 に拡大（thinking 無効化と組み合わせて二重の安全網）。
+4. [src/ops/research.ts:349-363](src/ops/research.ts) に `--continue-on-ingest-error` 相当の経路を追加。
+
+**P3（任意）**
+5. ingest 専用に `temperature=0.3`、`presence_penalty=0.0` を上書きし構造化 JSON 出力を安定化。
+6. `finish_reason==="length"` のときだけ自動リトライ。
+
+### A.5 検証コマンド（参考）
+```powershell
+# 1) /props で n_ctx と reasoning 設定を確認
+Invoke-RestMethod http://localhost:8080/props | ConvertTo-Json -Depth 5
+
+# 2) Node から /tokenize で実 token を実測
+node -e "const fs=require('fs'),http=require('http');const c=fs.readFileSync('raw/research/qwen35の技術的特徴/qwen35アリババが発表したフラッグシップ大規模言語モデル.md','utf-8');const b=JSON.stringify({content:c});const r=http.request({hostname:'localhost',port:8080,path:'/tokenize',method:'POST',headers:{'Content-Type':'application/json','Content-Length':Buffer.byteLength(b)}},s=>{let d='';s.on('data',x=>d+=x);s.on('end',()=>console.log(JSON.parse(d).tokens.length))});r.write(b);r.end()"
+
+# 3) 同等の chat completion を直接叩き、finish_reason と reasoning_content を確認
+#    （詳細スクリプトは ~/.claude/plans/error-report-empty-res-md-sequential-storm.md 参照）
+```
+
+### A.6 検証メタデータ
+- 検証日: 2026-05-20
+- サーバ: `ghcr.io/ggml-org/llama.cpp:server-cuda` build `b9093-1e5ad35d5`、`n_ctx=8192`、`reasoning_format=none`、`reasoning_in_content=false`
+- モデル: `/models/Qwen3.5-9B-Q4_K_M.gguf`
+- 検証手段: `/health`、`/props`、`/tokenize`、`/v1/chat/completions` の read-only 呼び出しのみ。コード変更・サーバ再起動なし。
+- 詳細プラン: `~/.claude/plans/error-report-empty-res-md-sequential-storm.md`

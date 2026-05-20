@@ -25,6 +25,7 @@ export interface ResearchOptions {
   schemaDir?: string;
   date?: string;
   signal?: AbortSignal;
+  continueOnIngestError?: boolean;
 }
 
 export interface PlannedRaw {
@@ -44,6 +45,7 @@ export interface ResearchResult {
   planned: PlannedRaw[];
   written: string[];
   ingested: Array<{ rawPath: string; written: string[]; contradictions: string[] }>;
+  ingestErrors: Array<{ rawPath: string; message: string }>;
   schemaHash: string;
 }
 
@@ -327,6 +329,7 @@ export async function runResearch(opts: ResearchOptions): Promise<ResearchResult
       planned,
       written: [],
       ingested: [],
+      ingestErrors: [],
       schemaHash: schemas.hash,
     };
   }
@@ -346,20 +349,25 @@ export async function runResearch(opts: ResearchOptions): Promise<ResearchResult
 
   // 8. 各 raw に対し ingest を順次実行
   const ingested: Array<{ rawPath: string; written: string[]; contradictions: string[] }> = [];
+  const ingestErrors: Array<{ rawPath: string; message: string }> = [];
   for (const w of written) {
-    let r: IngestResult;
     try {
-      r = await runIngest({
+      const r: IngestResult = await runIngest({
         rawPath: w,
         apply: true,
         roots,
         ...(opts.schemaDir !== undefined && { schemaDir: opts.schemaDir }),
         ...(opts.date !== undefined && { date: opts.date }),
       });
+      ingested.push({ rawPath: w, written: r.written, contradictions: r.contradictions });
     } catch (err) {
+      if (opts.continueOnIngestError === true) {
+        // 1 件失敗で全体停止しないモード。失敗を記録して継続。
+        ingestErrors.push({ rawPath: w, message: String(err) });
+        continue;
+      }
       throw new ResearchError(`Ingest failed for ${w}: ${String(err)}`, err);
     }
-    ingested.push({ rawPath: w, written: r.written, contradictions: r.contradictions });
   }
 
   return {
@@ -372,6 +380,7 @@ export async function runResearch(opts: ResearchOptions): Promise<ResearchResult
     planned,
     written,
     ingested,
+    ingestErrors,
     schemaHash: schemas.hash,
   };
 }

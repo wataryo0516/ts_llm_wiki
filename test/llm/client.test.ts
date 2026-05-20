@@ -78,6 +78,28 @@ describe("chat — デフォルトサンプリング値", () => {
     expect(body["top_p"]).toBe(DEFAULT_SAMPLING.top_p);
     expect(body["min_p"]).toBe(DEFAULT_SAMPLING_EXTRA.min_p);
   });
+
+  it("disableThinking=true のとき chat_template_kwargs が body に含まれる", async () => {
+    const mockCreate = setupMockCreate(async () => makeOkResponse("ok"));
+
+    await chat([{ role: "user", content: "hi" }], { disableThinking: true });
+
+    const [, requestOptions] = mockCreate.mock.calls[0]!;
+    const body = (requestOptions as { body: Record<string, unknown> }).body;
+
+    expect(body["chat_template_kwargs"]).toEqual({ enable_thinking: false });
+  });
+
+  it("disableThinking 未指定では chat_template_kwargs が含まれない", async () => {
+    const mockCreate = setupMockCreate(async () => makeOkResponse("ok"));
+
+    await chat([{ role: "user", content: "hi" }]);
+
+    const [, requestOptions] = mockCreate.mock.calls[0]!;
+    const body = (requestOptions as { body: Record<string, unknown> }).body;
+
+    expect(body["chat_template_kwargs"]).toBeUndefined();
+  });
 });
 
 describe("chat — 正常レスポンス", () => {
@@ -94,6 +116,26 @@ describe("chat — 正常レスポンス", () => {
     await expect(chat([{ role: "user", content: "hi" }])).rejects.toMatchObject({
       kind: "parse",
       name: "LlmError",
+    });
+  });
+
+  it("空 content 時のエラーメッセージに diagnostic 情報が含まれる", async () => {
+    setupMockCreate(async () => ({
+      choices: [
+        {
+          message: { content: "", reasoning_content: "thinking...".repeat(100) },
+          finish_reason: "length",
+        },
+      ],
+      usage: { prompt_tokens: 3984, completion_tokens: 4208 },
+    }));
+
+    await expect(chat([{ role: "user", content: "hi" }])).rejects.toMatchObject({
+      kind: "parse",
+      name: "LlmError",
+      message: expect.stringMatching(
+        /finish_reason=length.*prompt_tokens=3984.*completion_tokens=4208.*reasoning_content_length=/,
+      ),
     });
   });
 });

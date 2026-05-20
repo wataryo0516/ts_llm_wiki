@@ -55,12 +55,16 @@ export async function chatWithUsage(
     top_k,
     min_p,
     repetition_penalty,
+    disableThinking,
   } = opts;
 
   // fullBody に 6 つのサンプリング値を全て含める。
   // stream:false で非ストリーミング型に確定させ、RequestOptions.body に渡すことで
   // llama.cpp 拡張フィールド（top_k/min_p/repetition_penalty）を HTTP ボディに含める。
   // options.body が create() の第1引数を上書きする SDK 仕様（buildBody の実装）を利用。
+  // disableThinking=true のときのみ chat_template_kwargs を含める。Qwen3.5 thinking モデルの
+  // <think>...</think> 生成を抑止し、空 content (finish_reason=length) を回避するため。
+  // 既定（未指定/false）では含めず、query/research 経路の thinking を維持する。
   const fullBody = {
     model,
     messages,
@@ -71,6 +75,7 @@ export async function chatWithUsage(
     top_k: top_k ?? DEFAULT_SAMPLING_EXTRA.top_k,
     min_p: min_p ?? DEFAULT_SAMPLING_EXTRA.min_p,
     repetition_penalty: repetition_penalty ?? DEFAULT_SAMPLING_EXTRA.repetition_penalty,
+    ...(disableThinking === true ? { chat_template_kwargs: { enable_thinking: false } } : {}),
   };
 
   let lastError: LlmError | undefined;
@@ -85,7 +90,21 @@ export async function chatWithUsage(
 
       const content = response.choices[0]?.message?.content;
       if (content == null || content.trim() === "") {
-        throw new LlmError("parse", "Empty content in LLM response");
+        const finishReason = response.choices[0]?.finish_reason;
+        const usage = extractUsage(response);
+        const reasoning = (response.choices[0]?.message as { reasoning_content?: unknown } | undefined)
+          ?.reasoning_content;
+        const parts: string[] = [];
+        if (finishReason != null) parts.push(`finish_reason=${finishReason}`);
+        if (usage != null) {
+          parts.push(`prompt_tokens=${usage.prompt_tokens}`);
+          parts.push(`completion_tokens=${usage.completion_tokens}`);
+        }
+        if (typeof reasoning === "string") {
+          parts.push(`reasoning_content_length=${reasoning.length}`);
+        }
+        const suffix = parts.length > 0 ? ` (${parts.join(", ")})` : "";
+        throw new LlmError("parse", `Empty content in LLM response${suffix}`);
       }
       return {
         content,
