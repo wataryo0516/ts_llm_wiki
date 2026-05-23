@@ -23,25 +23,27 @@ multiple sources: comparisons, evaluations, or integrations of knowledge.
 
 ## Body structure
 
+The body must be written in Japanese. Use the following Japanese headings verbatim.
+
 ```markdown
-# {Title}
+# {タイトル}
 
-{Opening statement of the synthesis conclusion.}
+{統合的な結論を冒頭で日本語で述べる。}
 
-## Evidence
+## 根拠
 
-- [[wiki/entities/entity-a]] states ...
-- [[wiki/entities/entity-b]] states ...
+- [[wiki/entities/entity-a]] は ... と述べている。
+- [[wiki/entities/entity-b]] は ... と述べている。
 
-## Analysis
+## 分析
 
-{Reasoning that connects the evidence to the conclusion.}
+{根拠から結論に至る推論を日本語で記述する。}
 
-## Caveats
+## 留意点
 
-{Known gaps, contradictions, or confidence limitations.}
+{既知のギャップ、矛盾、確信度の制約などを記述する。}
 
-## Sources
+## 出典
 
 - [[raw/source-1]]
 - [[wiki/entities/entity-a]]

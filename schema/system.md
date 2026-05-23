@@ -34,6 +34,33 @@ When you encounter information that contradicts an existing wiki page:
 - Do NOT silently suppress, overwrite, or average conflicting information.
 - Include both the existing claim (with its source link) and the new claim.
 
+## Language Policy
+
+All text written into the `wiki/` directory must be in **Japanese (日本語)**. This applies to:
+
+- Page body Markdown (`content`)
+- Frontmatter values that are human-readable text: `title`, `summary`, free-form `tags` where
+  appropriate (technical proper nouns may remain in their original script).
+- All free-form strings inside structured responses that ultimately end up in `wiki/`:
+  `contradictions` entries (ingest / lint), `answer` text (query), `missing_concepts`,
+  `unsourced_syntheses` notes, etc.
+
+Rules:
+
+- Translate or paraphrase source material into natural Japanese. Do not mirror English prose
+  word-for-word.
+- Preserve proper nouns, code identifiers, API names, file paths, command names, and Obsidian
+  link slugs (`[[raw/karpathy-llm-wiki]]`) in their original form. Do not transliterate them.
+- Frontmatter keys (`title:`, `kind:`, `created:`, …), `kind` values (`entity` / `concept` /
+  `synthesis`), `action` values (`create` / `update`), JSON field names, and file paths under
+  `wiki/` must remain in ASCII / English exactly as the schema requires.
+- Inline citations stay as `[[raw/...]]` / `[[wiki/...]]`; do not translate the slug.
+- When the source document is already in Japanese, keep its terminology and quote it directly
+  where useful; do not back-translate to English.
+
+Inputs (raw documents, existing page excerpts) may be in any language — but every byte you
+write into `wiki/` must be Japanese except for the identifiers listed above.
+
 ## Citation Format
 
 All citations must use relative Obsidian internal links:
