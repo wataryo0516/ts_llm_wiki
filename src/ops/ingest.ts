@@ -9,6 +9,7 @@ import { parseIngestPlan } from "./ingest-plan.js";
 import { type IngestPlan } from "../schema/contracts.js";
 import type { Message } from "../llm/types.js";
 import { instrumentChat } from "../obs/instrument.js";
+import { loadEnv } from "../config/env.js";
 
 export interface IngestOptions {
   rawPath: string;
@@ -33,12 +34,26 @@ export class IngestError extends Error {
   }
 }
 
-function buildUserMessage(
+export function buildUserMessage(
   ingestPrompt: string,
   rawSlug: string,
   rawContent: string,
   existingPages: WikiPage[],
+  maxRawChars: number,
 ): string {
+  // raw 本文が長すぎると LLM プロンプトが膨らみタイムアウトする (LLAMA_INGEST_MAX_RAW_CHARS, 既定 40000 chars)。
+  // 先頭 maxRawChars 文字のみ残し、末尾を切り詰める。切り詰めた場合はマーカを追記する。
+  // 単位は code point (Unicode 文字数)。`String.prototype.slice` は UTF-16 unit 単位で切るため、
+  // 絵文字や補助漢字 (surrogate pair) の境界で孤立 high surrogate を残し得る。
+  // `Array.from(s)` は code point 単位で分割するためサロゲートペアを保護する。
+  const codepoints = Array.from(rawContent);
+  let effectiveRaw = rawContent;
+  if (codepoints.length > maxRawChars) {
+    effectiveRaw =
+      codepoints.slice(0, maxRawChars).join("") +
+      `\n\n[TRUNCATED: original ${codepoints.length} chars, kept first ${maxRawChars} chars]`;
+  }
+
   const context = existingPages
     .map((p) => {
       const title = String(p.matter["title"] ?? path.basename(p.filePath, ".md"));
@@ -54,7 +69,7 @@ function buildUserMessage(
     "## Source Document",
     `Slug: ${rawSlug}`,
     "---",
-    rawContent,
+    effectiveRaw,
     "---",
     "",
     "## Existing Wiki Pages",
@@ -85,11 +100,21 @@ export async function runIngest(opts: IngestOptions): Promise<IngestResult> {
   const existingPages = await listPages(roots);
 
   // 4. メッセージ構築
+  // raw 本文の文字数上限を env から取得し、超過時のみ警告を stderr に出す (サイレント切り詰め回避)。
+  // 文字数カウントは buildUserMessage と揃えて code point (Array.from の長さ) で測る。
+  const env = loadEnv();
+  const maxRawChars = env.LLAMA_INGEST_MAX_RAW_CHARS;
+  const rawCodepointLen = Array.from(rawPage.content).length;
+  if (rawCodepointLen > maxRawChars) {
+    process.stderr.write(
+      `[ingest] WARN: raw content truncated ${rawCodepointLen} -> ${maxRawChars} chars (LLAMA_INGEST_MAX_RAW_CHARS=${maxRawChars})\n`,
+    );
+  }
   const messages: Message[] = [
     { role: "system", content: schemas.system },
     {
       role: "user",
-      content: buildUserMessage(schemas.ingest, rawSlug, rawPage.content, existingPages),
+      content: buildUserMessage(schemas.ingest, rawSlug, rawPage.content, existingPages, maxRawChars),
     },
   ];
 

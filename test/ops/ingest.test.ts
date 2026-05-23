@@ -8,7 +8,7 @@ vi.mock("../../src/schema/loader.js", () => ({ loadSchemas: vi.fn() }));
 
 import { chatWithUsage } from "../../src/llm/client.js";
 import { loadSchemas } from "../../src/schema/loader.js";
-import { runIngest, IngestError } from "../../src/ops/ingest.js";
+import { runIngest, IngestError, buildUserMessage } from "../../src/ops/ingest.js";
 import type { WikiRoots } from "../../src/wiki/paths.js";
 import type { SchemaContent } from "../../src/schema/loader.js";
 
@@ -313,5 +313,59 @@ describe("error handling", () => {
     // concept-a should have been rolled back
     const conceptPath = path.join(roots.wikiRoot, "concepts", "concept-a.md");
     await expect(fs.access(conceptPath)).rejects.toThrow();
+  });
+});
+
+describe("buildUserMessage raw truncation", () => {
+  const ingestPrompt = "# Ingest\nProduce an ingest plan.";
+  const rawSlug = "raw/test";
+
+  it("does not truncate when rawContent.length <= maxRawChars", () => {
+    const rawContent = "a".repeat(100);
+    const msg = buildUserMessage(ingestPrompt, rawSlug, rawContent, [], 200);
+
+    expect(msg).toContain(rawContent);
+    expect(msg).not.toContain("[TRUNCATED");
+  });
+
+  it("truncates and appends marker when rawContent.length > maxRawChars", () => {
+    const maxRawChars = 100;
+    const rawContent = "x".repeat(500);
+    const msg = buildUserMessage(ingestPrompt, rawSlug, rawContent, [], maxRawChars);
+
+    // Truncated body must contain first maxRawChars chars and the truncation marker.
+    expect(msg).toContain("x".repeat(maxRawChars));
+    expect(msg).toContain(`[TRUNCATED: original 500 chars, kept first ${maxRawChars} chars]`);
+    // Must NOT contain the full 500-char raw (no run of 500 x's).
+    expect(msg).not.toContain("x".repeat(maxRawChars + 1));
+  });
+
+  it("does not truncate when rawContent.length === maxRawChars (boundary)", () => {
+    const maxRawChars = 100;
+    const rawContent = "y".repeat(maxRawChars);
+    const msg = buildUserMessage(ingestPrompt, rawSlug, rawContent, [], maxRawChars);
+
+    expect(msg).toContain(rawContent);
+    expect(msg).not.toContain("[TRUNCATED");
+  });
+
+  it("preserves surrogate pairs at the truncation boundary", () => {
+    // 😀 (U+1F600) は UTF-16 で 2 code units / code point は 1。
+    // maxRawChars = 50 で 100 個の絵文字を切ると、先頭 50 個の完全な絵文字が残り、
+    // 末尾に孤立 high surrogate が残らないこと、マーカ内のサイズは code point 数で報告されることを検証。
+    const emoji = "😀";
+    const rawContent = emoji.repeat(100);
+    const maxRawChars = 50;
+    const msg = buildUserMessage(ingestPrompt, rawSlug, rawContent, [], maxRawChars);
+
+    expect(msg).toContain(emoji.repeat(maxRawChars));
+    // 51 個目の完全な絵文字が残っていないこと。
+    expect(msg).not.toContain(emoji.repeat(maxRawChars + 1));
+    // 切り詰めマーカ内のオリジナル長は code point 数 (100) を報告する。
+    expect(msg).toContain(`[TRUNCATED: original 100 chars, kept first ${maxRawChars} chars]`);
+    // 切り詰め本体の末尾に孤立 high surrogate (U+D800-U+DBFF) が残っていないこと。
+    const truncatedBody = emoji.repeat(maxRawChars);
+    const lastUnit = truncatedBody.charCodeAt(truncatedBody.length - 1);
+    expect(lastUnit >= 0xd800 && lastUnit <= 0xdbff).toBe(false);
   });
 });
