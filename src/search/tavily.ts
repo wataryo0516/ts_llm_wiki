@@ -59,6 +59,7 @@ function parseResults(body: unknown, query: string): SearchResult[] {
       content,
       score,
       query,
+      provider: "tavily",
     };
     if (typeof r.published_date === "string" && r.published_date.length > 0) {
       entry.published_date = r.published_date;

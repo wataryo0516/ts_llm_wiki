@@ -106,7 +106,7 @@ npm run wiki -- mcp
 
 ```bash
 # 1 ingest を計測しながら実行
-WIKI_METRICS_PATH=.wiki-metrics.jsonl npm run wiki -- ingest raw/sample.md --apply
+WIKI_METRICS_PATH=.wiki-metrics.jsonl npm run wiki:ingest:apply -- raw/sample.md
 ```
 
 各行: `{"ts":"...","op":"ingest","model":"...","schema_hash":"...","tokens_in":N,"tokens_out":N,"latency_ms":N,"status":"ok","retries":0}`
