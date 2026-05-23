@@ -7,10 +7,12 @@
     "wiki": "bin/wiki.mjs"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.6"
   },
   "scripts": {
-    "wiki": "node --import tsx src/cli.ts",
+    "wiki": "node --env-file-if-exists=.env --import tsx src/cli.ts",
+    "wiki:ingest:apply": "node --env-file-if-exists=.env --import tsx src/cli.ts ingest --apply",
+    "wiki:research:apply": "node --env-file-if-exists=.env --import tsx src/cli.ts research --apply",
     "build": "tsc -p tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",

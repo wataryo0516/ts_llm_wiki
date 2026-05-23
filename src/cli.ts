@@ -105,10 +105,10 @@ program
 
 program
   .command("research <theme>")
-  .description("Augment a theme with LLM, web-search via Tavily, save results to raw/, and optionally ingest")
+  .description("Augment a theme with LLM, web-search via Tavily + Brave, save results to raw/, and optionally ingest")
   .option("--apply", "Write raw/ files and chain ingest --apply (default: dry-run)", false)
   .option("--queries <n>", "Number of LLM-generated search queries", "3")
-  .option("--results-per-query <n>", "Max Tavily results per query", "5")
+  .option("--results-per-query <n>", "Max results per query per provider", "5")
   .option("--schema-dir <dir>", "Override schema directory path")
   .option("--continue-on-ingest-error", "Skip and report individual ingest failures instead of aborting", false)
   .action(
@@ -140,8 +140,10 @@ program
         result.generatedQueries.forEach((q, i) => {
           process.stdout.write(`[${i + 1}/${result.generatedQueries.length}] Generated query: ${JSON.stringify(q)}\n`);
         });
-        for (const [q, n] of Object.entries(result.searchCounts)) {
-          process.stdout.write(`[TAVILY] ${JSON.stringify(q)} -> ${n} results\n`);
+        for (const [q, c] of Object.entries(result.searchCounts)) {
+          process.stdout.write(
+            `[SEARCH] ${JSON.stringify(q)} -> tavily:${c.tavily} brave:${c.brave}\n`,
+          );
         }
         process.stdout.write(`[DEDUP] ${result.totalFetched} -> ${result.uniqueCount} unique results\n`);
 

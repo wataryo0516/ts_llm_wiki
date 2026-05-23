@@ -170,3 +170,35 @@
 - テスト: `test/llm/client.test.ts` +3 件 (disableThinking 有効時/未指定時、空 content 時の diagnostic 情報)。`test/ops/ingest-plan.test.ts` 新規 +11 件 (raw 制御文字 repair / 不正エスケープ repair / 救済経路の parseIngestPlan)。`test/ops/research.test.ts` +1 件 (continueOnIngestError=true での部分失敗集計)。全 237 件 pass / 1 skip (既存 integration、環境依存)。
 - 想定リスク: (1) `chat_template_kwargs` は llama.cpp の OpenAI 互換実装が解釈する独自フィールドで、他バックエンド (本物 OpenAI 等) では無視されるか拒否される可能性がある。本プロジェクトは llama.cpp 専用なので問題なし。(2) repair の `inString` 追跡は素朴な状態機械で、JSON 構造の `\"` を quote 切替と誤判定しないようバックスラッシュ後の 1 文字を一括消費する設計だが、もし LLM が単独 `\` を末尾に残した場合は通過させ JSON.parse 失敗で従来通りエラー化される (安全側)。(3) `continueOnIngestError=true` で全件失敗しても exit 0 を返す。本オプションは「部分成功でも研究結果を捨てない」目的なので意図通りだが、CI 等で fail にしたい用途は別途 exit code 設計が必要。
 - スコープ外: schema 違反 (`contradictions` を object 配列で返すケース) への zod 救済、`presence_penalty` 調整、E2E でキャプチャされた未識別の parse 失敗パターン (低頻度)、`scripts/verify-p1.ts` の CI 化、`ERROR_REPORT_EMPTY_RES.md` 原本の書き換え (Addendum 追記のみで履歴保全)。
+
+## [2026-05-23] phase12 | research コマンドを Tavily + Brave Search の 2 本立てに
+
+- 目的: `wiki research <theme>` が Tavily 単一プロバイダで Web 検索しており Brave 独自クロール対象の URL が `raw/research/<theme>/` に降りてこなかった。発見ソースを増やし下流 ingest の事実カバレッジを厚くする。
+- 設計判断: `SearchProvider` 抽象は導入せず (2 プロバイダで YAGNI)、`tavily.ts` と同型の `brave.ts` を追加して `research.ts` 内で薄くマージする。両者一致した URL のみ `providers: [tavily, brave]` を持ち、ソート上位に並べることで「2 ソース合致」signal を下流に残す。
+- 変更ファイル:
+  - `src/config/env.ts`: `BRAVE_SEARCH_API_KEY` を optional で追加。
+  - `src/search/types.ts`: `SearchResult` に `provider: SearchProviderName` (必須) と `providers?: SearchProviderName[]` (マージ後のみセット) を追加。
+  - `src/search/tavily.ts`: 既存パーサで `provider: "tavily"` を必ずスタンプ。
+  - `src/search/brave.ts` (新規): `https://api.search.brave.com/res/v1/web/search` を `X-Subscription-Token` ヘッダで叩く。`description→content`、`age→published_date`、順位ベース合成スコア (`1 - i*0.05`)、HTML タグ除去、`-site:` 演算子による excludeDomains 対応、429 を server 系扱いでバックオフリトライ、tavily.ts と同じ `SearchError` discipline。
+  - `src/ops/research.ts`: 両キー読込 (片方欠落は warn のみで継続、両方欠落で `ResearchError`)、各クエリで `tavilySearch` / `braveSearch` を並列実行、URL dedup を「高スコア側を主とし providers を Set マージ、raw_content は長い方、published_date は無い側を補完」に変更、ソートは `providers.length` 降順 → score 降順 → URL 安定化、frontmatter を `providers: [...]` + `source: "<join>"` に拡張。Tavily キー無し (Brave-only 運用) では `tavilyExtract` を skip。`ResearchResult.searchCounts` の型を `Record<string, { tavily; brave }>` へ変更。
+  - `src/cli.ts`: description を "Tavily + Brave" に更新、`[TAVILY]` ログを `[SEARCH] "q" -> tavily:N brave:M` に統合。
+  - `.env.example`: `BRAVE_SEARCH_API_KEY` のコメント例を追記 (Brave 未取得でも Tavily 単独で動く旨を明記)。
+- テスト:
+  - `test/search/brave.test.ts` 新規 15 件: ヘッダ検証、description→content + age→published_date + provider="brave" + 合成スコア、`-site:` の付与、count 20 上限クランプ、入力検証 (auth/client)、HTTP 401→auth、400→client、429 と 500 のリトライ成功、3 回失敗で server、network リトライ、`web.results` 欠落→空配列、本文非オブジェクト→parse。
+  - `test/search/tavily.test.ts` +2 件アサーション: `provider: "tavily"` がスタンプされていること。
+  - `test/ops/research.test.ts`: `vi.mock("../../src/search/brave.js")` 追加、beforeEach で BRAVE キー設定 + `mockBrave.mockResolvedValue([])`、`makeResults` に provider 引数を追加、既存 30 件アサーションを `providers: [tavily]` / `source: "tavily"` の新形式と `searchCounts: {tavily,brave}` 形に追従。新規 5 件: 両プロバイダ同 URL→`providers:[tavily,brave]`、Brave 固有 URL→`providers:[brave]`、マージ済 URL を単独高スコアより優先ソート、Brave キー欠落で Tavily-only にフォールバック (warn)、Tavily キー欠落で Brave-only 運用 (extract skip)。
+  - 全 257 pass / 1 skip (既存 LLM integration、環境依存)。`typecheck` / `typecheck:test` clean。lint も修正ファイル全件 clean (既存の pre-existing lint error は不変)。
+- 後方互換: 旧 raw md の `source: tavily` フィールドを読むスクリプトが居ても、新形式 `source: "tavily"` / `"brave"` / `"tavily+brave"` で読める。`providers: [...]` は追加フィールドなので前方互換。
+- 想定リスク: (1) Brave Free 1 req/s レート — 並列クエリで 429 を踏みうるが、`brave.ts` 内で server 系扱いの指数バックオフ (500ms→1500ms→4500ms) で吸収。本格的なクライアントスロットリングは別 PR。(2) Brave は本文を返さないので Brave 固有 URL の raw_content は `tavilyExtract` 依存 — Tavily キー無しの純 Brave 運用では snippet のみで `buildRawMd` の既存 fallback note が出る。(3) `searchCounts` の型変更は呼び出し側 (CLI / 戻り値消費者) に影響するが、本リポ内では cli.ts のみが消費しており同 PR で更新済み。
+- スコープ外: `SearchProvider` インターフェース化 (3 プロバイダ目で再考)、Brave 専用の本文取得 (Brave Summarizer API 等)、`raw/` 既存ファイルの frontmatter マイグレーション、Brave 検索深度・freshness パラメータの露出。
+- 検証: 単体テストはモックベースで完結 (Brave 実キー不要)。E2E (`node --env-file-if-exists=.env --import tsx src/cli.ts research "..." --queries 2 --results-per-query 5 [--apply]`) はユーザーが `BRAVE_SEARCH_API_KEY` を `.env` に設定後に手動で実施する工程として `C:\Users\watar\.claude\plans\research-tavily-brave-search-raw-golden-lark.md` に整理済み。注: `npm run wiki -- ...` 経由だと npm が `--queries` / `--results-per-query` / `--apply` を CLI コンフィグとして食ってしまい子プロセスに渡らないので、E2E は必ず上記の `node` 直接実行で行う。
+
+## [2026-05-23] phase12-fix | .env 読込パスの欠落を修正
+
+- 症状: E2E dry-run 中、`.env` に `BRAVE_SEARCH_API_KEY` を正しく書いても `[research] BRAVE_SEARCH_API_KEY not set — falling back to Tavily-only` 警告が出る。
+- 原因解明: 本プロジェクトは `dotenv` を install / import しておらず、Node プロセスは `.env` を一切読み込んでいなかった。`TAVILY_API_KEY` が今まで動いていたのはユーザーがシェル / Windows ユーザー環境変数として export していた偶然による (`.env` 経由ではない)。今回 Brave キーを `.env` にのみ追加したため初めて顕在化。`PLAN.md:187` には devDependency として `dotenv` が予定されていたが実装漏れ。
+- 修正: Node 22 標準の `--env-file-if-exists=.env` を `npm run wiki` スクリプトに追加 (`package.json` の `scripts.wiki` を `node --env-file-if-exists=.env --import tsx src/cli.ts` に変更)。新規パッケージ依存を増やさず最小差分。`.env` が無いとき stderr に通知のみで CLI は継続するため、`ingest` / `query` / `lint` など key 不要コマンドへの副作用なし。`engines.node` を `>=20` → `>=22.6` に bump (フラグの最小サポートバージョン)。
+- worktree 運用注意: `--env-file-if-exists` は CWD 相対で解決するため、worktree 内で実行する場合は worktree ルートに `.env` を置く必要がある (本フィックス対応中にメインリポ `C:\Users\watar\ts_llm_wiki\.env` から worktree 内に `.env` をコピー済み、`.gitignore` 対象なので追跡されない)。
+- 検証: `node --env-file-if-exists=.env --import tsx -e "...loadEnv()..."` で `TAVILY_API_KEY` / `BRAVE_SEARCH_API_KEY` 両者が長さ込みで取得されることを確認。単体テスト 58/58 green を維持。
+- 想定リスク: (1) Node 20.0-22.5 のユーザーが本フラグを解釈できず CLI が起動失敗。`engines` で明示済み、ユーザーは 22.17 で問題なし。(2) `--env-file-if-exists` は `.env` 不在時 stderr に短い notice (`... not found. Continuing without it.`) を出す。情報通知レベルなのでスクリプト連携には影響しない想定。
+- スコープ外: `dotenv` パッケージ導入 (今回不要)、`.env` 探索のリポルート遡及 (worktree から自動探索したい場合は dotenv に切替が必要 — 別 PR の判断)。

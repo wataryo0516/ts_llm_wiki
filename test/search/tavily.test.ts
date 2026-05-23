@@ -42,6 +42,8 @@ describe("tavilySearch — successful response", () => {
 
     expect(results).toHaveLength(2);
     expect(results[0]?.query).toBe("qwen3 quantization");
+    expect(results[0]?.provider).toBe("tavily");
+    expect(results[1]?.provider).toBe("tavily");
     expect(results[1]?.published_date).toBe("2025-01-01");
   });
 

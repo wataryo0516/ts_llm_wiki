@@ -21,9 +21,15 @@ wiki <cmd> [options]
 # (B) npm script 経由（開発時。-- の後にサブコマンドを置く）
 npm run wiki -- <cmd> [options]
 
-# (C) 直接実行（IDE デバッグ等）
-node --import tsx src/cli.ts <cmd> [options]
+# (B') --apply 用ショートカット（npm script 経由で --apply が消える問題の回避）
+npm run wiki:ingest:apply   -- <rawFile>
+npm run wiki:research:apply -- <theme>
+
+# (C) 直接実行（IDE デバッグ等。--queries 等のフラグも確実に通る）
+node --env-file-if-exists=.env --import tsx src/cli.ts <cmd> [options]
 ```
+
+> **注意**: 現在の npm (v11 系) は `npm run wiki -- ... --foo` の `--foo` を「npm 自身の CLI コンフィグ」として解釈・消費してしまう挙動が残っており、`--apply` / `--queries` / `--results-per-query` 等の CLI フラグが子プロセスに届かない。`--apply` だけなら (B') の専用スクリプトを使えば回避できる。それ以外のフラグを指定するときは (A) の bin か (C) の直接実行を使うこと。
 
 ヘルプ:
 
@@ -440,7 +446,7 @@ Bash 例:
 
 ```bash
 LLAMA_BASE_URL=http://localhost:8080/v1 LLAMA_TIMEOUT_MS=180000 \
-  npm run wiki -- ingest raw/large-article.md --apply
+  npm run wiki:ingest:apply -- raw/large-article.md
 ```
 
 ---
@@ -453,7 +459,7 @@ LLAMA_BASE_URL=http://localhost:8080/v1 LLAMA_TIMEOUT_MS=180000 \
 
 ```bash
 # Bash
-WIKI_METRICS_PATH=.wiki-metrics.jsonl npm run wiki -- ingest raw/sample.md --apply
+WIKI_METRICS_PATH=.wiki-metrics.jsonl npm run wiki:ingest:apply -- raw/sample.md
 
 # PowerShell
 $env:WIKI_METRICS_PATH = ".wiki-metrics.jsonl"

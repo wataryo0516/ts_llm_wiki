@@ -6,11 +6,13 @@ import os from "node:os";
 vi.mock("../../src/llm/client.js", () => ({ chatWithUsage: vi.fn() }));
 vi.mock("../../src/schema/loader.js", () => ({ loadSchemas: vi.fn() }));
 vi.mock("../../src/search/tavily.js", () => ({ tavilySearch: vi.fn(), tavilyExtract: vi.fn() }));
+vi.mock("../../src/search/brave.js", () => ({ braveSearch: vi.fn() }));
 vi.mock("../../src/ops/ingest.js", () => ({ runIngest: vi.fn() }));
 
 import { chatWithUsage } from "../../src/llm/client.js";
 import { loadSchemas, type SchemaContent } from "../../src/schema/loader.js";
 import { tavilySearch, tavilyExtract } from "../../src/search/tavily.js";
+import { braveSearch } from "../../src/search/brave.js";
 import { runIngest } from "../../src/ops/ingest.js";
 import { runResearch, ResearchError, MAX_QUERIES, MAX_RESULTS_PER_QUERY } from "../../src/ops/research.js";
 import { SearchError } from "../../src/search/types.js";
@@ -25,6 +27,7 @@ const mockChatOnce = (s: string): void => {
 
 const mockLoadSchemas = vi.mocked(loadSchemas);
 const mockTavily = vi.mocked(tavilySearch);
+const mockBrave = vi.mocked(braveSearch);
 const mockExtract = vi.mocked(tavilyExtract);
 const mockIngest = vi.mocked(runIngest);
 
@@ -38,13 +41,19 @@ const FAKE_SCHEMAS: Readonly<SchemaContent> = Object.freeze({
   hash: "fake-hash",
 });
 
-function makeResults(count: number, queryLabel: string, base = 0): SearchResult[] {
+function makeResults(
+  count: number,
+  queryLabel: string,
+  base = 0,
+  provider: "tavily" | "brave" = "tavily",
+): SearchResult[] {
   return Array.from({ length: count }, (_, i) => ({
     title: `${queryLabel} result ${i + base + 1}`,
     url: `https://example.com/${queryLabel}/${i + base + 1}`,
     content: `Content for ${queryLabel} #${i + base + 1}`,
     score: 1 - (i + base) * 0.05,
     query: queryLabel,
+    provider,
   }));
 }
 
@@ -58,13 +67,17 @@ beforeEach(async () => {
   await fs.mkdir(roots.rawRoot, { recursive: true });
 
   process.env["TAVILY_API_KEY"] = "tvly-test-key";
+  process.env["BRAVE_SEARCH_API_KEY"] = "bsa-test-key";
   mockLoadSchemas.mockResolvedValue(FAKE_SCHEMAS);
   // 既存テストでは raw_content 補完を呼ぶが空配列を返すデフォルト挙動にしておく
   mockExtract.mockResolvedValue([]);
+  // Brave は既定で空配列 — 既存テストの動作 (Tavily-only 挙動を期待) を維持
+  mockBrave.mockResolvedValue([]);
 });
 
 afterEach(async () => {
   delete process.env["TAVILY_API_KEY"];
+  delete process.env["BRAVE_SEARCH_API_KEY"];
   vi.clearAllMocks();
   await fs.rm(tmpDir, { recursive: true, force: true });
 });
@@ -82,8 +95,9 @@ describe("runResearch — input validation", () => {
     ).rejects.toBeInstanceOf(ResearchError);
   });
 
-  it("throws when TAVILY_API_KEY is unset", async () => {
+  it("throws when both TAVILY_API_KEY and BRAVE_SEARCH_API_KEY are unset", async () => {
     delete process.env["TAVILY_API_KEY"];
+    delete process.env["BRAVE_SEARCH_API_KEY"];
     await expect(
       runResearch({ theme: "x", apply: false, queries: 3, resultsPerQuery: 5, roots }),
     ).rejects.toMatchObject({ message: expect.stringContaining("TAVILY_API_KEY") });
@@ -155,6 +169,7 @@ describe("runResearch — dry-run", () => {
       content: "x",
       score: 0.3,
       query: "q1",
+      provider: "tavily",
     };
     const overlapHi: SearchResult = { ...overlap, score: 0.9, query: "q2" };
     mockTavily
@@ -219,7 +234,9 @@ describe("runResearch — apply mode", () => {
     expect(mockIngest).toHaveBeenCalledTimes(2);
     for (const w of r.written) {
       const text = await fs.readFile(w, "utf-8");
-      expect(text).toContain("source: tavily");
+      // 単一プロバイダ由来 (Brave mock は空) → providers: [tavily] / source: "tavily"
+      expect(text).toContain("providers: [tavily]");
+      expect(text).toContain('source: "tavily"');
       expect(text).toContain("> Source: https://example.com/q1/");
     }
   });
@@ -348,6 +365,7 @@ describe("runResearch — Unicode slugify (C-5)", () => {
         content: "本文",
         score: 0.9,
         query: "量子化",
+        provider: "tavily",
       },
     ]);
     const r = await runResearch({
@@ -386,6 +404,7 @@ describe("runResearch — raw_content extract fallback", () => {
         content: "snippet only",
         score: 0.9,
         query: "q1",
+        provider: "tavily",
       },
     ]);
     mockExtract.mockResolvedValueOnce([{ url: "https://ex.test/short", raw_content: RICH }]);
@@ -418,6 +437,7 @@ describe("runResearch — raw_content extract fallback", () => {
         raw_content: RICH,
         score: 0.9,
         query: "q1",
+        provider: "tavily",
       },
     ]);
     await runResearch({ theme: "Rich", apply: false, queries: 1, resultsPerQuery: 5, roots });
@@ -433,6 +453,7 @@ describe("runResearch — raw_content extract fallback", () => {
         content: "snippet body",
         score: 0.8,
         query: "q1",
+        provider: "tavily",
       },
     ]);
     mockExtract.mockRejectedValueOnce(new SearchError("server", "boom"));
@@ -464,6 +485,7 @@ describe("runResearch — raw_content extract fallback", () => {
         content: "   ",
         score: 0.5,
         query: "q1",
+        provider: "tavily",
       },
     ]);
     mockExtract.mockResolvedValueOnce([]);
@@ -492,6 +514,7 @@ describe("runResearch — raw_content extract fallback", () => {
         content: "snippet",
         score: 0.7,
         query: "q1",
+        provider: "tavily",
       },
     ]);
     mockExtract.mockRejectedValueOnce(new SearchError("auth", "401"));
@@ -513,6 +536,7 @@ describe("runResearch — frontmatter escaping (C-3)", () => {
         score: 0.5,
         published_date: "2025-01-01\n--- injected ---",
         query: "q1",
+        provider: "tavily",
       },
     ]);
     mockIngest.mockResolvedValue({
@@ -536,5 +560,245 @@ describe("runResearch — frontmatter escaping (C-3)", () => {
     // frontmatter は --- で正しく閉じている
     const fmEnd = text.indexOf("\n---\n", 4);
     expect(fmEnd).toBeGreaterThan(0);
+  });
+});
+
+describe("runResearch — Brave + Tavily multi-provider", () => {
+  it("calls both providers per query and merges URLs into providers=[tavily, brave]", async () => {
+    mockChatOnce(JSON.stringify({ queries: ["q1"] }));
+    const shared: SearchResult = {
+      title: "Shared",
+      url: "https://example.com/shared",
+      content: "tav snippet",
+      score: 0.7,
+      query: "q1",
+      provider: "tavily",
+    };
+    mockTavily.mockResolvedValueOnce([shared]);
+    mockBrave.mockResolvedValueOnce([
+      {
+        title: "Shared",
+        url: "https://example.com/shared",
+        content: "brave snippet",
+        score: 0.9,
+        query: "q1",
+        provider: "brave",
+      },
+    ]);
+    mockIngest.mockResolvedValue({
+      plan: { pages: [], contradictions: [] },
+      written: [],
+      contradictions: [],
+      schemaHash: FAKE_SCHEMAS.hash,
+    });
+
+    const r = await runResearch({
+      theme: "Merge",
+      apply: true,
+      queries: 1,
+      resultsPerQuery: 5,
+      roots,
+    });
+
+    expect(mockTavily).toHaveBeenCalledTimes(1);
+    expect(mockBrave).toHaveBeenCalledTimes(1);
+    expect(r.searchCounts["q1"]).toEqual({ tavily: 1, brave: 1 });
+    expect(r.totalFetched).toBe(2);
+    expect(r.uniqueCount).toBe(1);
+    const text = await fs.readFile(r.written[0]!, "utf-8");
+    expect(text).toContain("providers: [tavily, brave]");
+    expect(text).toContain('source: "tavily+brave"');
+  });
+
+  it("includes Brave-only URLs in planned raw pages (providers=[brave])", async () => {
+    mockChatOnce(JSON.stringify({ queries: ["q1"] }));
+    mockTavily.mockResolvedValueOnce([]);
+    mockBrave.mockResolvedValueOnce([
+      {
+        title: "Brave only",
+        url: "https://brave-only.example/x",
+        content: "brave snippet",
+        score: 1.0,
+        query: "q1",
+        provider: "brave",
+      },
+    ]);
+    mockIngest.mockResolvedValue({
+      plan: { pages: [], contradictions: [] },
+      written: [],
+      contradictions: [],
+      schemaHash: FAKE_SCHEMAS.hash,
+    });
+
+    const r = await runResearch({
+      theme: "BraveOnly",
+      apply: true,
+      queries: 1,
+      resultsPerQuery: 5,
+      roots,
+    });
+
+    expect(r.uniqueCount).toBe(1);
+    const text = await fs.readFile(r.written[0]!, "utf-8");
+    expect(text).toContain("providers: [brave]");
+    expect(text).toContain('source: "brave"');
+  });
+
+  it("sorts merged (multi-provider) hits before single-provider hits", async () => {
+    mockChatOnce(JSON.stringify({ queries: ["q1"] }));
+    // 単一プロバイダ高スコアと、両プロバイダ低スコア合致 — 後者を先頭に並べたい
+    mockTavily.mockResolvedValueOnce([
+      {
+        title: "TavHigh",
+        url: "https://example.com/tav-high",
+        content: "tav",
+        score: 0.99,
+        query: "q1",
+        provider: "tavily",
+      },
+      {
+        title: "Both",
+        url: "https://example.com/both",
+        content: "tav",
+        score: 0.3,
+        query: "q1",
+        provider: "tavily",
+      },
+    ]);
+    mockBrave.mockResolvedValueOnce([
+      {
+        title: "Both",
+        url: "https://example.com/both",
+        content: "brv",
+        score: 0.4,
+        query: "q1",
+        provider: "brave",
+      },
+    ]);
+
+    const r = await runResearch({
+      theme: "Sort",
+      apply: false,
+      queries: 1,
+      resultsPerQuery: 5,
+      roots,
+    });
+
+    expect(r.planned[0]?.url).toBe("https://example.com/both");
+    expect(r.planned[1]?.url).toBe("https://example.com/tav-high");
+  });
+
+  it("falls back to Tavily-only and warns when BRAVE_SEARCH_API_KEY is unset", async () => {
+    delete process.env["BRAVE_SEARCH_API_KEY"];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockChatOnce(JSON.stringify({ queries: ["q1"] }));
+    mockTavily.mockResolvedValueOnce(makeResults(2, "q1"));
+
+    const r = await runResearch({
+      theme: "FallbackBrave",
+      apply: false,
+      queries: 1,
+      resultsPerQuery: 5,
+      roots,
+    });
+
+    expect(mockBrave).not.toHaveBeenCalled();
+    expect(r.searchCounts["q1"]).toEqual({ tavily: 2, brave: 0 });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("BRAVE_SEARCH_API_KEY not set"));
+    warn.mockRestore();
+  });
+
+  it("Brave auth failure warns and continues with Tavily-only (no abort)", async () => {
+    mockChatOnce(JSON.stringify({ queries: ["q1", "q2"] }));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockTavily
+      .mockResolvedValueOnce(makeResults(2, "q1"))
+      .mockResolvedValueOnce(makeResults(2, "q2"));
+    mockBrave
+      .mockRejectedValueOnce(new SearchError("auth", "Brave 401"))
+      .mockResolvedValueOnce([]);
+
+    const r = await runResearch({
+      theme: "BraveAuth",
+      apply: false,
+      queries: 2,
+      resultsPerQuery: 5,
+      roots,
+    });
+
+    // 全体は完走 (Tavily 結果が残る)
+    expect(r.totalFetched).toBe(4);
+    expect(r.searchCounts["q1"]?.tavily).toBe(2);
+    expect(r.searchCounts["q1"]?.brave).toBe(0);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("brave auth failed — dropping Brave"),
+    );
+    warn.mockRestore();
+  });
+
+  it("on score-tie merge, Tavily wins descriptive fields (iteration order)", async () => {
+    mockChatOnce(JSON.stringify({ queries: ["q1"] }));
+    mockTavily.mockResolvedValueOnce([
+      {
+        title: "TavTitle",
+        url: "https://tie.example/x",
+        content: "tav body content longer",
+        score: 0.5,
+        query: "q1",
+        provider: "tavily",
+      },
+    ]);
+    mockBrave.mockResolvedValueOnce([
+      {
+        title: "BrvTitle",
+        url: "https://tie.example/x",
+        content: "brv",
+        score: 0.5, // identical score
+        query: "q1",
+        provider: "brave",
+      },
+    ]);
+    mockIngest.mockResolvedValue({
+      plan: { pages: [], contradictions: [] },
+      written: [],
+      contradictions: [],
+      schemaHash: FAKE_SCHEMAS.hash,
+    });
+
+    const r = await runResearch({
+      theme: "Tie",
+      apply: true,
+      queries: 1,
+      resultsPerQuery: 5,
+      roots,
+    });
+
+    expect(r.uniqueCount).toBe(1);
+    expect(r.planned[0]?.title).toBe("TavTitle");
+    const text = await fs.readFile(r.written[0]!, "utf-8");
+    // providers は両方マージ済み、本文は長い側 (tav) を採用
+    expect(text).toContain("providers: [tavily, brave]");
+    expect(text).toContain("tav body content longer");
+  });
+
+  it("runs Brave-only and skips tavilyExtract when TAVILY_API_KEY is unset", async () => {
+    delete process.env["TAVILY_API_KEY"];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockChatOnce(JSON.stringify({ queries: ["q1"] }));
+    mockBrave.mockResolvedValueOnce(makeResults(2, "q1", 0, "brave"));
+
+    const r = await runResearch({
+      theme: "BraveOnlyKey",
+      apply: false,
+      queries: 1,
+      resultsPerQuery: 5,
+      roots,
+    });
+
+    expect(mockTavily).not.toHaveBeenCalled();
+    expect(mockExtract).not.toHaveBeenCalled();
+    expect(r.searchCounts["q1"]).toEqual({ tavily: 0, brave: 2 });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("TAVILY_API_KEY not set"));
+    warn.mockRestore();
   });
 });
