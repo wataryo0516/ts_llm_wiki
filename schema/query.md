@@ -7,6 +7,8 @@ version: "1.0.0"
 
 [SYSTEM RESTATEMENT]
 `raw/` is read-only. Write only to `wiki/`. Flag contradictions.
+**Write `answer` in Japanese (日本語).** Keep Obsidian link slugs (`[[wiki/...]]`,
+`[[raw/...]]`), code identifiers, and proper nouns in their original form.
 
 ## Task
 
@@ -22,14 +24,15 @@ cited answer as JSON conforming to `QueryResultSchema`.
 
 ```json
 {
-  "answer": "Markdown answer text with inline citations like [[wiki/entities/qwen-model]].",
+  "answer": "日本語の Markdown 回答本文。インライン引用は [[wiki/entities/qwen-model]] のように記載する。",
   "citations": ["[[wiki/entities/qwen-model]]", "[[raw/source-slug]]"],
   "confidence": 0.85
 }
 ```
 
 Rules:
-- `answer` is Markdown; use `[[...]]` for all citations.
+- `answer` is Markdown **written in Japanese**; use `[[...]]` for all citations. Citation slugs
+  themselves are not translated.
 - `citations` lists every source referenced in the answer.
 - `confidence` is a float in [0.0, 1.0]. Use 0.0 if you cannot answer, 1.0 for certainty.
-- If confidence is below 0.5, prepend the answer with a caveat paragraph.
+- If confidence is below 0.5, prepend the answer with a caveat paragraph (also in Japanese).

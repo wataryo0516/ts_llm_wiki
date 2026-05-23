@@ -45,4 +45,8 @@ Rules:
   / criticisms — not synonyms of the same lookup.
 - Do not include the theme verbatim N times. At least one query may include the theme as-is, the
   rest must add a meaningful refinement (a sub-aspect, a related concept, a year, etc.).
+- **Match the theme's primary language.** If the theme is written in Japanese, emit Japanese
+  queries; if English, emit English queries. (Technical proper nouns may appear in their
+  native script regardless.) This is because downstream wiki pages are written in Japanese,
+  and Japanese-language sources reduce translation overhead.
 - Return only the JSON object, no other text, no Markdown fence.

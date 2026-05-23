@@ -22,21 +22,24 @@ models, tools, people, organizations, datasets.
 
 ## Body structure
 
+The body must be written in Japanese. Use the following Japanese headings verbatim.
+Identifiers, code, model/API names, and Obsidian link slugs are kept in their original form.
+
 ```markdown
-# {Title}
+# {タイトル}
 
-{One-paragraph description of what this entity is.}
+{このエンティティが何であるかを 1 段落で説明する。}
 
-## Key Properties
+## 主な特性
 
-- **Property**: value
+- **項目名**: 値
 
-## Relationships
+## 関連
 
-- Related to [[wiki/entities/related-entity]]
-- Derived from [[wiki/concepts/relevant-concept]]
+- [[wiki/entities/related-entity]] と関連する
+- [[wiki/concepts/relevant-concept]] から派生する
 
-## Sources
+## 出典
 
 - [[raw/source-slug]]
 ```

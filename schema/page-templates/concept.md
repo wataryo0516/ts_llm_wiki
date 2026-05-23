@@ -22,20 +22,22 @@ or principles: algorithms, methodologies, theoretical constructs.
 
 ## Body structure
 
+The body must be written in Japanese. Use the following Japanese headings verbatim.
+
 ```markdown
-# {Title}
+# {タイトル}
 
-{Definition of the concept in plain language.}
+{この概念をわかりやすい日本語で定義する。}
 
-## How It Works
+## 仕組み
 
-{Explanation of the mechanism or principle.}
+{メカニズムや原理を説明する。}
 
-## Examples
+## 具体例
 
-- [[wiki/entities/example-entity]] uses this concept via ...
+- [[wiki/entities/example-entity]] はこの概念を ... の形で利用している。
 
-## See Also
+## 関連項目
 
 - [[wiki/concepts/related-concept]]
 ```
